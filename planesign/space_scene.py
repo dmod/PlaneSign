@@ -1,4 +1,4 @@
-"""Pixel artwork for Moon mode. Astronomy is recomputed separately from decorative motion."""
+"""Pixel artwork for Space mode. Astronomy is recomputed separately from decorative motion."""
 
 import math
 from dataclasses import dataclass
@@ -46,7 +46,7 @@ def orbit_layout(year_path, earth_au, moon_km, lunar_path):
 
 
 @dataclass
-class MoonView:
+class SpaceView:
     layout: OrbitLayout
     phase: str
     phase_angle: float
@@ -153,7 +153,7 @@ def sun_center(layout, radius):
     return candidates[np.argmin(np.linalg.norm(candidates - ideal, axis=1))]
 
 
-class MoonScene:
+class SpaceScene:
     def __init__(self, view, texture):
         self.view = view
         layout = view.layout
