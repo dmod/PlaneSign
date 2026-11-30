@@ -68,7 +68,8 @@ class SpaceSky:
         earth = self.annual.at(t).frame_xyz(ecliptic_J2000_frame).au[:2]
         moon = self.lunar.at(t).frame_xyz(ecliptic_J2000_frame).km
         # A sidereal month's geocentric track, not a circle inferred from today's phase.
-        path = self.lunar.at(t + np.linspace(-27.32166, 0, 80)).frame_xyz(ecliptic_J2000_frame).km[:2]
+        path_times = self.ts.linspace(t - 27.32166, t, 80)
+        path = self.lunar.at(path_times).frame_xyz(ecliptic_J2000_frame).km[:2]
         layout = orbit_layout(self.year_path, earth, moon[:2], path)
 
         observer = self.observer.at(t)
