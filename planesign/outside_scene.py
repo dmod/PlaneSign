@@ -1371,11 +1371,163 @@ def draw_sky(image: Image.Image, environment: "OutsideEnvironment", palette: Pal
     return clouds
 
 
-# Columns a visiting deer, fox or rabbit stops at (a partner deer stands 12 columns right). While the October pumpkins
+# Columns a visiting deer, fox or rabbit stops at (a partner deer stands to its right). While the October pumpkins
 # or the St. Patrick's pot of gold sit on that spot, they stop on the pond's near bank instead, the partner still clear of
 # them.
 WILDLIFE_TARGETS = (86, 91, 96)
 WILDLIFE_PUMPKIN_TARGETS = (54, 58, 62)
+WILDLIFE_SLOT_SECONDS = 100
+
+RABBIT_STRIDE = 13
+RABBIT_APEX = 4
+RABBIT_AIR_SECONDS = 0.65
+RABBIT_BOUND_SECONDS = RABBIT_AIR_SECONDS + 0.46
+RABBIT_SPRITES = {
+    "listen": (".....s.w...", ".....w.p...", "......ww...", "......wwe..", "...wwwwwww.", ".twwwwws...", "..sww..s...", "..sss..sw.."),
+    "crouch": ("....s.w....", ".....w.ww..", ".....wwwwe.", "..wwwwwwwww", ".twwwwwss..", "..swww.ss.."),
+    "launch": (".....s.w...", "......wpw..", ".......wwe.", "....wwwwwww", "..twwwww.s.", "..www......", ".ss........"),
+    "stretch": ("...sww.....", "....swwwwe.", "..twwwwwwww", ".sswwww..ss", "ss........."),
+    "land": ("....sw.w...", "......www..", "..twwwwwwe.", "..wwwwwwwww", "...ss...s..", "........sw."),
+}
+RABBIT_FUR = {"w": (222, 222, 222), "t": (249, 249, 249), "s": (159, 161, 163), "p": (196, 160, 164), "e": (37, 32, 36)}
+
+
+def rabbit_bound(age: float, distance: float) -> tuple[float, int, str]:
+    """Distance covered, lift above the bank and pose. The feet stay planted between bounds."""
+    hops, beat = divmod(age, RABBIT_BOUND_SECONDS)
+    covered = hops * RABBIT_STRIDE
+    if covered >= distance:
+        return distance, 0, "listen"
+    stride = min(RABBIT_STRIDE, distance - covered)
+    if beat < RABBIT_AIR_SECONDS:
+        u = beat / RABBIT_AIR_SECONDS
+        pose = "launch" if u < 0.28 else "stretch" if u < 0.72 else "land"
+        return covered + stride * u, round(4 * RABBIT_APEX * u * (1 - u)), pose
+    crouched = beat < RABBIT_AIR_SECONDS + 0.15 or RABBIT_BOUND_SECONDS - beat < 0.14
+    return covered + stride, 0, "crouch" if crouched else "listen"
+
+
+def rabbit_pose(age: float, duration: float, target: int) -> tuple[float, int, int, str]:
+    edge = WIDTH + 8
+    distance = edge - target
+    travel = math.ceil(distance / RABBIT_STRIDE) * RABBIT_BOUND_SECONDS
+    if age < travel:
+        shift, lift, pose = rabbit_bound(age, distance)
+        return edge - shift, HEIGHT - 1 - lift, -1, pose
+    if age >= duration - travel:
+        shift, lift, pose = rabbit_bound(age - (duration - travel), distance)
+        return target + shift, HEIGHT - 1 - lift, 1, pose
+
+    # Investigate the bank one bound at a time, but only if there's time to return before departure.
+    idle = age - travel
+    lap, beat = divmod(idle, 8)
+    if (lap + 1) * 8 > duration - 2 * travel:
+        return target, HEIGHT - 1, 1, "crouch" if beat % 3.6 < 0.6 else "listen"
+    facing = -1 if beat < 4 else 1
+    start = target if facing < 0 else target - RABBIT_STRIDE
+    step = beat % 4
+    if step < 1:
+        return start, HEIGHT - 1, facing, "crouch" if step > 0.8 else "listen"
+    shift, lift, pose = rabbit_bound(step - 1, RABBIT_STRIDE)
+    return start + facing * shift, HEIGHT - 1 - lift, facing, pose
+
+
+@lru_cache(maxsize=64)
+def rabbit_colors(snowcap: Color) -> dict[str, Color]:
+    light = max(0.45, min(1.0, sum(snowcap) / 660))
+    return {key: mix((0, 0, 0), rgb, light) for key, rgb in RABBIT_FUR.items()}
+
+
+FOX_SPRITES = {
+    "listen": ("..........s.s.", "..........cmc.", "ww......cccsk.", ".wmmccccccwwwk", "..mcccccsc.w..", ".....sc..ss...", ".....k...k...."),
+    "extend": (".........s.s..", ".........cmc..", "www....cccsk..", ".wmcccccccwwwk", "...ccscccs.w..", "....ss...ss...", "...kk.....kk.."),
+    "pass": ("..........s.s.", "..........cmc.", ".......ccccsk.", "wwmcccccccwwwk", ".mmccscccs.w..", ".....ss.ss....", "......k.k....."),
+    "sit": ("........s.s...", "........cmc...", "........csk...", "......cccwwk..", ".....ccscw....", "...wmsccss....", "...wwmmssk...."),
+    "wrap": ("........s.s...", "........cmc...", "........csk...", "......cccwwk..", ".....ccscw....", ".....cssmmw...", ".....ksmmmww.."),
+    "crouch": ("..ww..........", "..wm.....s.s..", "...mmcccccmc..", "....ccccccck..", "....sscss.wwk.", "....kk..kk...."),
+    "dive": ("ww............", ".mm...........", "..mcc.........", "..cccc........", ".sk.sccs.s....", "k....sccmc....", ".......ccwk..."),
+}
+# Anchor the back and planted hooves in the same rows so only the neck and head dip to graze.
+DOE_SPRITES = {
+    "listen": ("........c..c.", ".........cmc.", ".........ccck", "........cmw..", "wccccccccsw..", ".ccccmcccs...", "..cs....cs...", "..s.....s....", "..s.....s....", "..k.....k...."),
+    "extend": ("........c..c.", ".........cmc.", ".........ccck", "........cmw..", "wccccccccsw..", ".ccccmcccs...", "..cs....cs...", "..s......s...", ".s.......s...", "k.........k.."),
+    "pass": (".........c.c.", ".........cmc.", ".........ccck", "........cmw..", "wccccccccsw..", ".ccccmcccs...", "...cs..cs....", "...cs..s.....", "....ss.s.....", ".....k.k....."),
+    "lower": (".........c.c.", ".........cmc.", "wccccccccmcwk", ".ccccmcccs.w.", "..cs....cs...", "..s.....s....", "..s.....s....", "..k.....k...."),
+    "graze": ("wcccccccc....", ".ccccmcccsc.c", "..cs....cscmc", "..s.....s.cc.", "..s.....s..cw", "..k.....k..ck"),
+}
+MEADOW_FUR = {
+    "fox": {"c": (193, 113, 64), "s": (125, 87, 67), "m": (221, 158, 94)},
+    "deer": {"c": (175, 132, 93), "s": (113, 96, 81), "m": (207, 171, 126)},
+}
+MEADOW_EDGE = WIDTH + 10
+MEADOW_STRIDE = 6
+FOX_TROT_SECONDS = 0.74
+DOE_STEP_SECONDS = 1.02
+# Leave the right-hand doe clear of its partner without pushing it into the October pumpkins.
+DOE_PAIR_GAP = 14
+
+
+@lru_cache(maxsize=128)
+def meadow_colors(species: str, snowcap: Color) -> dict[str, Color]:
+    light = max(0.30, min(1.0, sum(snowcap) / 660))
+    colors = {**MEADOW_FUR[species], "w": (226, 218, 198), "k": (60, 53, 49)}
+    return {char: mix((0, 0, 0), rgb, light) for char, rgb in colors.items()}
+
+
+def meadow_step(phase: float) -> str:
+    return "extend" if 0.15 < phase < 0.54 else "pass"
+
+
+def meadow_walk(age: float, distance: float, period: float) -> tuple[float, str]:
+    steps, phase = divmod(age / period, 1)
+    covered = steps * MEADOW_STRIDE
+    if covered >= distance:
+        return distance, "listen"
+    return covered + min(MEADOW_STRIDE, distance - covered) * phase, meadow_step(phase)
+
+
+def doe_at_bank(beat: float) -> str:
+    if 2.2 <= beat <= 5.4:
+        return "lower" if int((beat - 2.2) / 0.75) % 2 else "graze"
+    return "lower" if 1.4 < beat < 6.2 else "listen"
+
+
+def fox_at_bank(beat: float, target: int, facing: int) -> tuple[float, int, int, str]:
+    if 2 <= beat < 2.8:
+        return target, 31, facing, "crouch"
+    if 2.8 <= beat < 3.45:
+        u = (beat - 2.8) / 0.65
+        return target + facing * 6 * u, 31 - round(24 * u * (1 - u)), facing, "extend" if u < 0.48 else "dive"
+    if 3.45 <= beat < 4.3:
+        return target + facing * 6, 31, facing, "dive"
+    if 4.3 <= beat < 4.3 + FOX_TROT_SECONDS:
+        shift, pose = meadow_walk(beat - 4.3, 6, FOX_TROT_SECONDS)
+        return target + facing * (6 - shift), 31, -facing, pose
+    if beat >= 4.3 + FOX_TROT_SECONDS:
+        return target, 31, -facing, "sit" if beat < 6.2 else "wrap"
+    return target, 31, facing, "listen"
+
+
+def meadow_pose(species: str, age: float, duration: float, target: int, partner: bool) -> tuple[float, int, int, str]:
+    period = FOX_TROT_SECONDS if species == "fox" else DOE_STEP_SECONDS
+    distance = MEADOW_EDGE - target
+    travel = math.ceil(distance / MEADOW_STRIDE) * period
+    # The partner follows on the way in and leads on the way out, so the pair never crosses.
+    delay = 0.43 if partner else 0
+    arrive, depart = travel + delay, duration - travel - delay
+    if partner:
+        target += DOE_PAIR_GAP
+    if age < arrive or age >= depart:
+        inbound = age < arrive
+        shift, pose = meadow_walk(max(0, age - delay if inbound else age - depart), distance, period)
+        return target + (distance - shift if inbound else shift), 31, -1 if inbound else 1, pose
+    lap, beat = divmod(age - arrive, 8)
+    facing = -1 if int(lap) % 2 == 0 else 1
+    if (lap + 1) * 8 > depart - arrive:
+        return target, 31, facing, "listen"
+    if species == "fox":
+        return fox_at_bank(beat, target, facing)
+    return target, 31, facing, doe_at_bank(beat)
 
 
 @lru_cache(maxsize=64)
@@ -1398,11 +1550,11 @@ def wildlife_state(environment: "OutsideEnvironment", elapsed: float, seed: int)
     the October skeleton's dance or the St. Patrick's leprechaun's visit or conga line."""
     if not wildlife_allowed(environment):
         return None
-    slot, age = divmod(elapsed, 100)
+    slot, age = divmod(elapsed, WILDLIFE_SLOT_SECONDS)
     present, species, start, duration, target, pair = wildlife_visit(int(slot), seed)
     if not present or not start <= age < start + duration:
         return None
-    visit = slot * 100 + start
+    visit = slot * WILDLIFE_SLOT_SECONDS + start
     if dog_allowed(environment) and next(dog_outings_between(seed, visit, visit + duration), None) is not None:
         return None
     if abduction_overlaps(environment, visit - elapsed, visit + duration - elapsed):
@@ -1431,21 +1583,6 @@ def birds_allowed(environment: "OutsideEnvironment") -> bool:
     return sun_altitude is not None and sun_altitude > BIRD_SUN_ALTITUDE and rain < 1.5 and snow < 1 and not thunderstorm and HALLOWEEN not in holidays and HOTDOG not in holidays and VESUVIUS not in holidays
 
 
-def draw_deer(d: ImageDraw.ImageDraw, px: Callable[[int], int], color: Color, tail: Color, leg: int, grazing: bool, lift: int = 0):
-    """A deer standing on the meadow's bottom rows, raised `lift` rows. `px` maps sprite columns to screen columns, so it
-    sets the deer's place and the way it faces."""
-    d.line((px(0), 28 - lift, px(5), 28 - lift), fill=color, width=2)
-    if grazing:
-        d.line((px(5), 28 - lift, px(7), 30 - lift), fill=color)
-    else:
-        d.line((px(5), 28 - lift, px(6), 26 - lift), fill=color)
-        d.line((px(6), 26 - lift, px(8), 26 - lift), fill=color)
-        d.point((px(6), 25 - lift), fill=color)
-    d.line((px(0), 29 - lift, px(-leg), 31 - lift), fill=color)
-    d.line((px(4), 29 - lift, px(4 + leg), 31 - lift), fill=color)
-    d.point((px(-1), 27 - lift), fill=tail)
-
-
 def draw_wildlife(image: Image.Image, palette: Palette, environment: "OutsideEnvironment", elapsed: float, seed: int):
     """Deer, foxes and rabbits, then the geese and the songbird flock. Nothing comes out on Halloween; on Thanksgiving
     turkeys and geese take their places."""
@@ -1455,35 +1592,17 @@ def draw_wildlife(image: Image.Image, palette: Palette, environment: "OutsideEnv
     thanksgiving = THANKSGIVING in holidays
     d = ImageDraw.Draw(image)
     wildlife = wildlife_state(environment, elapsed, seed)
-    if wildlife is not None:
+    if wildlife is not None and wildlife[0] == "rabbit":
+        _, visit_age, duration, target, _ = wildlife
+        x, feet, facing, pose = rabbit_pose(visit_age, duration, target)
+        draw_standing_sprite(d, RABBIT_SPRITES[pose], x, feet, facing, rabbit_colors(palette.snowcap))
+    elif wildlife is not None:
         species, visit_age, duration, target, pair = wildlife
-        arrival = max(0, min(1, visit_age / 18))
-        departure = max(0, min(1, (visit_age - duration + 18) / 18))
-        x = round(128 + (target - 128) * arrival + (128 - target) * departure)
-        walking = arrival < 1 or departure > 0
-        for offset in (0, 12) if pair and species == "deer" else (0,):
-            dx = x + offset
-
-            def px(local_x, dx=dx):
-                return dx + 5 - local_x if arrival < 1 else dx + local_x
-
-            c = palette.animal
-            leg = int(elapsed * 2.5) % 2 if walking else 0
-            if species == "deer":
-                draw_deer(d, px, c, palette.trim, leg, not walking and math.sin(elapsed * 0.2) > 0.4)
-            elif species == "fox":
-                c = mix(c, (192, 110, 58), 0.5)
-                d.line((px(0), 29, px(5), 29), fill=c, width=2)
-                d.line((px(-1), 29, px(-3), 27), fill=c)
-                d.point((px(-4), 27), fill=palette.trim)
-                d.line((px(5), 29, px(7), 28), fill=c)
-                d.point((px(6), 27), fill=c)
-                d.point((px(1 - leg), 31), fill=palette.trunk)
-                d.point((px(4 + leg), 31), fill=palette.trunk)
-            else:
-                d.line((px(0), 30, px(2), 30), fill=c, width=2)
-                d.line((px(2), 29, px(2), 27), fill=c)
-                d.point((px(-1), 30), fill=palette.trim)
+        sprites = FOX_SPRITES if species == "fox" else DOE_SPRITES
+        colors = meadow_colors(species, palette.snowcap)
+        for partner in (False, True) if species == "deer" and pair else (False,):
+            x, feet, facing, pose = meadow_pose(species, visit_age, duration, target, partner)
+            draw_standing_sprite(d, sprites[pose], x, feet, facing, colors)
     if thanksgiving:
         # Thanksgiving's geese fly in any weather and replace the songbirds.
         draw_geese(image, palette, environment, elapsed, seed)
@@ -3832,12 +3951,11 @@ ABDUCTION_SUN_ALTITUDE = SET_ALTITUDE - 0.75
 SUN_MAX_CLIMB = 0.25 / 60
 ABDUCTION_MAX_WIND = 30
 # The abducted deer grazes at one of these columns, so the saucer hovering over it clears the tree; a partner grazes
-# ABDUCTION_PAIR_GAP columns right of it and bolts when the beam comes on. While the October pumpkins or the St. Patrick's
+# DOE_PAIR_GAP columns right of it and bolts when the beam comes on. While the October pumpkins or the St. Patrick's
 # pot of gold sit on that spot, the deer graze on the pond's near bank instead.
-ABDUCTION_TARGETS = (80, 83, 86)
-ABDUCTION_PUMPKIN_TARGETS = (52, 55, 58)
+ABDUCTION_TARGETS = (84, 87, 90)
+ABDUCTION_PUMPKIN_TARGETS = (56, 59, 62)
 ABDUCTION_PAIR_CHANCE = 0.6
-ABDUCTION_PAIR_GAP = 12
 ABDUCTION_FLEE_SPEED = 16
 # The saucer's hull row while it hovers, below the corner labels; the beam reaches the meadow's bottom row.
 ABDUCTION_HOVER_ROW = 10
@@ -3864,7 +3982,7 @@ class Abduction:
     @property
     def hover(self) -> tuple[float, float]:
         # Centered over the deer's body and head.
-        return self.target + 4.0, float(ABDUCTION_HOVER_ROW)
+        return float(self.target), float(ABDUCTION_HOVER_ROW)
 
 
 def abduction_allowed(environment: "OutsideEnvironment") -> bool:
@@ -4032,33 +4150,36 @@ def draw_abduction(image: Image.Image, palette: Palette, environment: "OutsideEn
     abduction, age = state
     target = abduction.target
     d = ImageDraw.Draw(image)
-    color, tail = palette.animal, palette.trim
+    colors = meadow_colors("deer", palette.snowcap)
     saucer = saucer_position(abduction, age)
     belly = round(saucer[1]) + len(SAUCER) - 1 - SAUCER_ANCHOR[1] if saucer is not None else None
-    walked = (age - ABDUCTION_DEER_ARRIVE) / ABDUCTION_WALK_SECONDS
-    if walked < 1:
-        # Walking in from the right, facing left like any arriving deer.
-        x = round(WIDTH + (target - WIDTH) * walked)
-        for offset in (0, ABDUCTION_PAIR_GAP) if abduction.pair else (0,):
-            draw_deer(d, lambda column, left=x + offset: left + 5 - column, color, tail, int(age * 2.5) % 2, False)
+    walk_age = age - ABDUCTION_DEER_ARRIVE
+    if walk_age < ABDUCTION_WALK_SECONDS:
+        distance = MEADOW_EDGE - target
+        travel = math.ceil(distance / MEADOW_STRIDE) * DOE_STEP_SECONDS
+        for offset in (0, DOE_PAIR_GAP) if abduction.pair else (0,):
+            delay = 0.43 if offset else 0
+            fraction = max(0, walk_age - delay) / (ABDUCTION_WALK_SECONDS - delay)
+            shift, pose = meadow_walk(fraction * travel, distance, DOE_STEP_SECONDS)
+            draw_standing_sprite(d, DOE_SPRITES[pose], MEADOW_EDGE - shift + offset, ABDUCTION_GROUND, -1, colors)
     else:
+        pose = doe_at_bank((walk_age - ABDUCTION_WALK_SECONDS) % 8) if age < 0 else "listen"
         if abduction.pair:
             bolt = ABDUCTION_BEAM + 0.3
             if age < bolt:
-                draw_deer(d, lambda column: target + ABDUCTION_PAIR_GAP + column, color, tail, 0, age < 0)
+                draw_standing_sprite(d, DOE_SPRITES[pose], target + DOE_PAIR_GAP, ABDUCTION_GROUND, 1, colors)
             else:
-                x = round(target + ABDUCTION_PAIR_GAP + (age - bolt) * ABDUCTION_FLEE_SPEED)
-                if x < WIDTH + 2:
-                    draw_deer(d, lambda column: x + column, color, tail, int(age * 8) % 2, False)
+                fled = (age - bolt) * ABDUCTION_FLEE_SPEED
+                draw_standing_sprite(d, DOE_SPRITES[meadow_step(fled / MEADOW_STRIDE % 1)], target + DOE_PAIR_GAP + fled, ABDUCTION_GROUND, 1, colors)
         if age < ABDUCTION_LIFT[1]:
             # It grazes until the saucer comes, freezes in the beam, then kicks as it rises into the saucer's belly.
             lifting = age >= ABDUCTION_LIFT[0] and belly is not None
             if not lifting:
-                draw_deer(d, lambda column: target + column, color, tail, 0, age < 0)
+                draw_standing_sprite(d, DOE_SPRITES[pose], target, ABDUCTION_GROUND, 1, colors)
             else:
                 lift = round(smoothstep(*ABDUCTION_LIFT, age) * (ABDUCTION_GROUND - belly))
                 layer = Image.new("RGBA", (WIDTH, HEIGHT))
-                draw_deer(ImageDraw.Draw(layer), lambda column: target + column, (*color, 255), (*tail, 255), int(age * 5) % 2, False, lift)
+                draw_standing_sprite(ImageDraw.Draw(layer), DOE_SPRITES[meadow_step(age * 2.5 % 1)], target, ABDUCTION_GROUND - lift, 1, colors)
                 pixels = np.array(layer)
                 pixels[: max(0, belly + 1), :, 3] = 0
                 layer = Image.fromarray(pixels, "RGBA")
@@ -9982,6 +10103,9 @@ SUMMONS = {
     "eagle": Summon("Eagle", "The eagle hunts by day in fair, dry, calm weather above freezing, with good visibility and not on Halloween, July 4 or Vesuvius day or after 4 PM on Thanksgiving.", eagle_allowed, lambda e, t, s: eagle_state(e, t, s) is not None, 1.0, 0.5),
     "dog": Summon("Dog", "The dog goes out in dry daylight, but not on Halloween or Vesuvius day.", dog_allowed, lambda e, t, s: dog_state(e, t, s)[0] > 0, 0.5, 0.25),
     "wildlife": Summon("Deer, fox or rabbit", "Deer, foxes and rabbits stay away on Halloween, Thanksgiving, July 4 and Vesuvius day, while the campfire burns, and in heavy rain or snow.", wildlife_allowed, lambda e, t, s: wildlife_state(e, t, s) is not None, 0.5, 0.5),
+    "rabbit": Summon("Frost Hare", "Rabbits need an open meadow without heavy rain, snow, a campfire or a competing holiday visitor.", wildlife_allowed, lambda e, t, s: bool((visit := wildlife_state(e, t, s)) and visit[0] == "rabbit"), 0.5, 1.0),
+    "fox": Summon("Brushfire Trot", "Foxes need an open meadow without heavy rain, snow, a campfire or a competing holiday visitor.", wildlife_allowed, lambda e, t, s: bool((visit := wildlife_state(e, t, s)) and visit[0] == "fox"), 0.5, 1.0),
+    "deer": Summon("Meadow Doe", "Deer need an open meadow without heavy rain, snow, a campfire or a competing holiday visitor.", wildlife_allowed, lambda e, t, s: bool((visit := wildlife_state(e, t, s)) and visit[0] == "deer"), 0.5, 1.0),
     "shooting_star": Summon("Shooting star", "Shooting stars need a dark night with stars showing through the clouds.", lambda e: starlight(e) >= 0.15, lambda e, t, s: shooting_star_state(t, s) is not None, 1.0, 0.1),
     "lightning": Summon("Lightning", "Lightning only strikes in a thunderstorm.", lambda e: e.weather.code is not None and 200 <= e.weather.code < 300, lambda e, t, s: lightning_at(e, t, s) is not None, 0.3, 0.05),
     "skywriter": Summon("Skywriting plane or witch", "The skywriting plane flies in sunny daylight with a light wind, but not on Christmas Eve, fireworks days, Vesuvius day or St. Patrick's Day. In October a witch flies instead, in any weather but only by day.", skywriter_allowed, lambda e, t, s: skywriter_state(e, t, s) is not None, 1.0, 0.5),
