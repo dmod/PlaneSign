@@ -110,10 +110,10 @@ PlaneSign is a Raspberry Pi 4-powered RGB LED matrix display that shows real-tim
 - For screenshots, offline frame rendering and layout comparisons, see `.github/instructions/visual-verification.instructions.md`.
 
 1. Check for an existing emulator before starting another (`ps -eo pid,args | grep __main__.py`). The API uses port 5055 and the frame server 5056. A running instance does not load your Python or template changes, so to test them, stop any old `--web` emulator, even one started by the user or an earlier session, and start a fresh one; no approval is needed. Kill its `__main__.py` process (the one whose parent is not another `__main__.py`), then wait until `ps` shows no `__main__.py` processes before starting the new one: its worker processes can hold 5056 for a few seconds, and a new instance that cannot bind it runs without a frame server. Leave the production container and `sudo` hardware runs alone unless asked.
-2. From the repository root, run the following command, or use the Web Display launch configuration. `--help` lists the testing flags (`--mode`, `--fake-time`, `--time-speed`, `--config`, `--set`, `--api-port`, `--ws-port`):
+2. From the repository root, run the following command, or use the Web Display launch configuration. `--help` lists the testing flags (`--mode`, `--skip-welcome`, `--fake-time`, `--time-speed`, `--config`, `--set`, `--api-port`, `--ws-port`). Pass `--skip-welcome` when checking edits in emulation mode so the sign jumps straight to the starting mode instead of playing the 5-second intro screen (omit it when testing the welcome screen itself):
 
 	```bash
-	uv run python planesign/__main__.py --web
+	uv run python planesign/__main__.py --web --skip-welcome
 	```
 
 3. With nginx running, `http://localhost/` has the controls and an embedded preview, and `http://localhost/display.html` the full-size matrix preview. Confirm the preview is receiving frames, and reload it if its WebSocket does not reconnect after a restart.
@@ -145,7 +145,7 @@ When the default ports are taken by an instance you should not stop, or a test n
 
 ```bash
 cp sign.conf <session files>/test_sign.conf
-uv run python planesign/__main__.py --web --api-port 5065 --ws-port 5066 \
+uv run python planesign/__main__.py --web --skip-welcome --api-port 5065 --ws-port 5066 \
 	--config <session files>/test_sign.conf --set MILITARY_TIME=true --mode MOON
 ```
 

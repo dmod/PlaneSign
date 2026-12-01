@@ -13,6 +13,7 @@ def parse_args():
     parser = argparse.ArgumentParser(prog="planesign", description="Drive the PlaneSign RGB LED matrix.")
     parser.add_argument("--web", action="store_true", help="emulate the matrix and stream frames to web/display.html instead of driving hardware")
     parser.add_argument("--mode", type=str.upper, metavar="MODE", help="mode to show after the welcome screen, e.g. MOON (default DEFAULT_MODE from the config)")
+    parser.add_argument("--skip-welcome", action="store_true", help="skip the startup welcome screen and go straight to the starting mode")
     parser.add_argument("--fake-time", metavar="ISO_TIME", help="start the clock at this time, e.g. 2026-12-24T18:00; without an offset it is local to the sign's location")
     parser.add_argument("--time-speed", type=float, default=1.0, metavar="FACTOR", help="run the clock this many times faster than real time (default 1)")
     parser.add_argument("--config", default="sign.conf", metavar="PATH", help="config file to read and to save settings to (default sign.conf)")
@@ -388,7 +389,7 @@ try:
         process.start()
     utilities.preload_geojsons()
     ps = planesign.PlaneSign(defined_mode_handlers)
-    if "mode" not in resumed:
+    if "mode" not in resumed and not cli_args.skip_welcome:
         defined_mode_handlers[DisplayMode.WELCOME](ps, duration=5)
     shared_config.shared_mode.value = DisplayMode[startup_mode].value
     ps.sign_loop()
