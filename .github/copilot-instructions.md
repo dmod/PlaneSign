@@ -5,7 +5,7 @@ PlaneSign is a Raspberry Pi 4-powered RGB LED matrix display that shows real-tim
 
 ## Documentation Policy
 - Update `README.md` ONLY when the project's installation instructions change. Do not update it for general operation, configuration, usage, display features, routine bug fixes, or as a changelog.
-- Agent guidance lives here and in `.github/instructions/`. Those scoped files load only for matching work: `outside.instructions.md` (Outside mode), `free-sketch.instructions.md` (the Free Sketch modal), `docker.instructions.md` (the image, installer, compose file and nginx) and `visual-verification.instructions.md` (screenshots, offline renders, layout comparisons). Put guidance for a single mode or area in a scoped file, not here.
+- Agent guidance lives here and in `.github/instructions/`. Those scoped files load only for matching work: `outside.instructions.md` (Outside mode), `space.instructions.md` (Space mode), `free-sketch.instructions.md` (the Free Sketch modal), `docker.instructions.md` (the image, installer, compose file and nginx) and `visual-verification.instructions.md` (screenshots, offline renders, layout comparisons). Put guidance for a single mode or area in a scoped file, not here.
 - Record rules, constraints and their reasons: things an agent would get wrong that it cannot quickly find in the code. Do not record values or behavior the code already states, such as coordinates, sizes, timings, percentages or feature descriptions. Put a comment next to a non-obvious constant instead.
 - Never record session-specific process IDs, temporary paths, credentials, or speculative explanations.
 
@@ -26,6 +26,7 @@ PlaneSign is a Raspberry Pi 4-powered RGB LED matrix display that shows real-tim
 - **`planesign/datasources.py`** — Registry (`SOURCES`) of reference files in `datafiles/` that are downloaded on first use. Add new on-demand files there instead of writing per-mode download code. Do not use Skyfield's `Loader` to download: its `urlopen` has no timeout.
 - **`planesign/emulated_matrix/`** — The `--web` emulator: an RGBMatrix-compatible PIL canvas plus the WebSocket and frame-capture server.
 - **`planesign/outside.py`, `outside_scene.py`, `outside_lab.py`** — Outside mode and its lab (`/outside/lab`); see `.github/instructions/outside.instructions.md`.
+- **`planesign/space.py`, `space_scene.py`, `space_bodies.py`** — Space mode's solar system tour of an orrery; see `.github/instructions/space.instructions.md`.
 - **`planesign/snow.py`** — Parses both legacy `__NEXT_DATA__` pages and current Next.js Flight streams. Hourly weather comes from the resort's weather page, not the daily summary on its snow-report page.
 - **`web/`** — Frontend served by nginx; talks to the Flask API through `/api/`.
 - **`ble/`** — Bluetooth Low Energy setup interface.

@@ -39,7 +39,7 @@ class DisplayMode(Enum):
     HALLOWEEN = auto()  # Flickering Jack-o'-lantern display
     FLAGQUIZ = auto()  # Multiplayer flag quiz
     SLIME = auto()  # Physarum slime mould network
-    SPACE = auto()  # Lunar observations beside a Sun-Earth-Moon orbital chart
+    SPACE = auto()  # Solar system tour of a brass orrery, with live facts at each stop
 
 
 # Modes DEFAULT_MODE cannot start in: WELCOME and IDENTIFY hand off to another mode, and

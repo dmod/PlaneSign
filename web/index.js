@@ -3500,6 +3500,9 @@ function set_mode(mode) {
     if (mode == 'LIGHTNING') {
         show_lightning_controls();
     }
+    if (mode !== 'SPACE') {
+        document.getElementById('space_div').hidden = true;
+    }
     if (mode !== 'SATELLITE') {
         document.getElementById('satellite_div').hidden = true;
     }
@@ -3543,6 +3546,12 @@ function set_mode(mode) {
 function set_lightning_mode(mode) {
     call_endpoint("/lightning_mode/" + mode);
     sync_lightning_controls(mode);
+}
+
+// Sends Space mode's camera to one stop of its solar system tour; the sign switches to Space if needed.
+function space_tour(stop) {
+    set_current_mode_button('SPACE');
+    call_endpoint("/space/tour/" + stop);
 }
 
 function show_lightning_controls() {

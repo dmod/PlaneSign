@@ -336,7 +336,21 @@
           </div>
         </div>
         <button id="MOON" class="mode_button" onclick="set_mode(this.id)">Moon 🌘</button>
-        <button id="SPACE" class="mode_button" onclick="set_mode(this.id)">Space 🪐</button>
+        <button id="SPACE" class="mode_button" onclick="set_mode(this.id); document.getElementById('space_div').hidden = false">Space 🪐</button>
+        <div id="space_div" hidden>
+          <div class="space_stops" role="group" aria-label="Fly the Space tour to">
+            <button type="button" class="space_stop" onclick="space_tour('orrery')">Orrery</button>
+            <button type="button" class="space_stop" onclick="space_tour('sun')">Sun</button>
+            <button type="button" class="space_stop" onclick="space_tour('mercury')">Mercury</button>
+            <button type="button" class="space_stop" onclick="space_tour('venus')">Venus</button>
+            <button type="button" class="space_stop" onclick="space_tour('earth')">Earth</button>
+            <button type="button" class="space_stop" onclick="space_tour('mars')">Mars</button>
+            <button type="button" class="space_stop" onclick="space_tour('jupiter')">Jupiter</button>
+            <button type="button" class="space_stop" onclick="space_tour('saturn')">Saturn</button>
+            <button type="button" class="space_stop" onclick="space_tour('uranus')">Uranus</button>
+            <button type="button" class="space_stop" onclick="space_tour('neptune')">Neptune</button>
+          </div>
+        </div>
         <button id="LIGHTNING" class="mode_button" onclick="set_mode(this.id)">Lightning ⛈️</button>
         <div id="lightning_div" hidden>
           <div id="lightning_button_div" aria-label="Lightning map mode">

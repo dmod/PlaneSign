@@ -23,6 +23,7 @@ import outside_lab
 import planes
 import psclock
 import shared_config
+import space
 import utilities
 from finance import get_tickers
 from flask import Flask, jsonify, request, send_from_directory
@@ -925,6 +926,20 @@ def set_lightning_mode(mode):
     if value is None:
         return bad_request("Unknown lightning map mode")
     shared_config.shared_lightning_mode.value = value
+    return ""
+
+
+@app.route("/space/tour/<stop>")
+def space_tour(stop):
+    """Fly Space mode's camera to a stop on its tour (orrery, sun or a planet), switching to Space first if needed."""
+    stop = stop.lower()
+    if stop not in space.ITINERARY:
+        return bad_request(f"Unknown stop; choose from {', '.join(space.ITINERARY)}")
+    shared_config.shared_space_stop.value = space.ITINERARY.index(stop)
+    # Space mode picks the request up on its next frame; only another mode needs to be interrupted
+    if shared_config.shared_mode.value != DisplayMode.SPACE.value:
+        shared_config.shared_mode.value = DisplayMode.SPACE.value
+        shared_config.shared_forced_sign_update.set()
     return ""
 
 
