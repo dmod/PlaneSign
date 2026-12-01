@@ -144,7 +144,7 @@ def get_country_code(rawname, date):
             code = "CHN"
         elif country.find("INMARSAT") != -1 or country.find("(NICO)") != -1:
             code = "GBR"
-        elif country == "UN" or country == "MULTINATIONAL" or country.find("(AB)") != -1 or country.find("(RASC)") != -1:
+        elif country == "UN" or country == "MULTINATIONAL" or country.find("(ISS)") != -1 or country.find("(AB)") != -1 or country.find("(RASC)") != -1:
             code = "UN"
         elif country.find("(SES)") != -1:
             code = "LUX"
@@ -552,7 +552,7 @@ def satellites(sign):
                         close_name = closest["satname"]
                         if close_name.find("STARLINK") != -1:
                             close_name = close_name.replace("-", "").replace(" ", "")
-                        elif close_name.find("SPACE STATION") == 0:
+                        elif close_name.find("SPACE STATION") == 0 or close_name.find("ISS") == 0:
                             close_name = "ISS"
                         pindex = close_name.find(" (")
                         if pindex != -1 and len(close_name) > 12:
@@ -563,7 +563,7 @@ def satellites(sign):
                         low_name = lowest["satname"]
                         if low_name.find("STARLINK") != -1:
                             low_name = low_name.replace("-", "").replace(" ", "")
-                        elif low_name.find("SPACE STATION") == 0:
+                        elif low_name.find("SPACE STATION") == 0 or low_name.find("ISS") == 0:
                             low_name = "ISS"
                         pindex = low_name.find(" (")
                         if pindex != -1 and len(low_name) > 12:
