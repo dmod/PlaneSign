@@ -40,6 +40,7 @@ class DisplayMode(Enum):
     FLAGQUIZ = auto()  # Multiplayer flag quiz
     SLIME = auto()  # Physarum slime mould network
     SPACE = auto()  # Solar system tour of a brass orrery, with live facts at each stop, or its Sun-Earth-Moon tellurion
+    RADIO = auto()  # FM radio from a remote rtl_tcp SDR, played on the sign's speaker
 
 
 # Modes DEFAULT_MODE cannot start in: WELCOME and IDENTIFY hand off to another mode, and

@@ -235,6 +235,11 @@ body {
   background-color: red;
 }
 
+/* display: block above would otherwise override the hidden attribute (the Radio button hides without a server or speaker). */
+.mode_button[hidden] {
+  display: none;
+}
+
 .mode_selector_button_group {
   border-radius: 25px;
 
@@ -1000,6 +1005,50 @@ legend {
 .space_stop[aria-pressed="true"] {
   color: #111;
   background: #d6a658;
+}
+
+.radio_controls {
+  margin: 0 10px 16px;
+  text-align: center;
+}
+
+.radio_now {
+  margin: 0 0 4px;
+  font-size: 140%;
+  font-weight: bold;
+}
+
+.radio_state,
+.radio_error {
+  margin: 0 0 8px;
+  min-height: 1.2em;
+}
+
+.radio_error {
+  color: #b00020;
+}
+
+.radio_row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.radio_row input {
+  min-width: 0;
+  width: 12em;
+}
+
+.radio_button {
+  min-height: 34px;
+  padding: 4px 12px;
+  border: 2px solid #000;
+  border-radius: 6px;
+  color: #fff;
+  background: #111;
+  cursor: pointer;
 }
 
 .pong_slider {

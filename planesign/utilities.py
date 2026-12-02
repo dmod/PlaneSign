@@ -165,6 +165,30 @@ def mp3_playback_command(path: str, loop: bool = False) -> list[str]:
     return command + [path]
 
 
+SPEAKER_HANDOVER_SECONDS = 2
+
+
+def claim_speaker():
+    """Take the speaker from the radio before opening it, and pair with release_speaker() once playback ends.
+    Returns as soon as the radio has closed its player (at once when it is not playing), or after
+    SPEAKER_HANDOVER_SECONDS if it has not, in which case the caller's player may fail to open the device."""
+    with shared_config.speaker_claims.get_lock():
+        shared_config.speaker_claims.value += 1
+    shared_config.shared_radio_wake.set()
+    deadline = time.monotonic() + SPEAKER_HANDOVER_SECONDS
+    while shared_config.radio_holds_speaker.value:
+        if time.monotonic() > deadline:
+            logging.warning("The radio did not release the speaker in time")
+            break
+        time.sleep(0.01)
+
+
+def release_speaker():
+    with shared_config.speaker_claims.get_lock():
+        shared_config.speaker_claims.value = max(0, shared_config.speaker_claims.value - 1)
+    shared_config.shared_radio_wake.set()
+
+
 def find_usb_volume_control(card_num):
     """Return the name of the best available playback volume control on a card, or None."""
     try:

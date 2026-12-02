@@ -289,6 +289,7 @@ window.onload = function () {
     update_device_info();
     setInterval(update_device_info, 10000);
     get_audio_support();
+    get_radio_support();
     setup_matrix_preview();
     setup_free_sketch();
     setup_flagquiz_drawing();
@@ -327,6 +328,8 @@ window.onload = function () {
                 }
 
                 btn.classList.add("config-save-success");
+                // RADIO_SERVER decides whether the Radio button shows.
+                get_radio_support();
                 btn.innerHTML = originalHtml +
                     " <span class=\"config-save-icon\" aria-hidden=\"true\">" +
                     "<svg viewBox=\"0 0 24 24\" width=\"26\" height=\"26\" focusable=\"false\" role=\"img\" aria-label=\"Saved\">" +
@@ -3228,6 +3231,77 @@ function setup_matrix_preview() {
     });
 }
 
+var radio_status_timer = null;
+
+var RADIO_STATE_TEXT = {
+    idle: "Starting…",
+    connecting: "Connecting to the SDR…",
+    unreachable: "The SDR server is unreachable",
+    busy: "The SDR is in use by another client",
+    not_rtl_tcp: "The server is not an rtl_tcp server",
+    no_server: "Set the radio server in Settings"
+};
+
+// The Radio button shows only when RADIO_SERVER is set and the sign has a speaker (or is the --web emulator).
+function get_radio_support() {
+    call_endpoint("/is_radio_supported", function (value) {
+        var supported = JSON.parse(value);
+        document.getElementById("RADIO").hidden = !supported;
+        if (!supported) {
+            document.getElementById("radio_div").hidden = true;
+            clearTimeout(radio_status_timer);
+        }
+    });
+}
+
+function update_radio_controls() {
+    clearTimeout(radio_status_timer);
+    if (document.getElementById("radio_div").hidden) {
+        return;
+    }
+    call_endpoint("/radio/status", function (response) {
+        show_radio_status(JSON.parse(response));
+    });
+    radio_status_timer = setTimeout(update_radio_controls, 2000);
+}
+
+function show_radio_status(status) {
+    document.getElementById("radio_frequency").textContent = status.frequency_mhz;
+    document.getElementById("radio_error").textContent = "";
+
+    // Only why the radio is not playing; signal and station details are on the sign.
+    var text = RADIO_STATE_TEXT[status.state] || "";
+    if (status.state === "streaming") {
+        text = status.audio === "paused" ? "Paused while another sound plays" : "";
+    }
+    document.getElementById("radio_state").textContent = text;
+}
+
+function radio_request(endpoint) {
+    fetch("api" + endpoint)
+        .then(async function (resp) {
+            var body = await resp.json().catch(function () { return null; });
+            if (!resp.ok || !body || body.ok !== true) {
+                throw new Error((body && body.error) ? body.error : ("HTTP " + resp.status));
+            }
+            show_radio_status(body);
+        })
+        .catch(function (err) {
+            document.getElementById("radio_error").textContent = err.message;
+        });
+}
+
+// Steps whole 200 kHz channels.
+function step_radio(channels) {
+    radio_request("/radio/step/" + channels);
+}
+
+function tune_radio(mhz) {
+    if (String(mhz).trim() !== "") {
+        radio_request("/radio/tune/" + encodeURIComponent(String(mhz).trim()));
+    }
+}
+
 function get_audio_support() {
     call_endpoint("/is_audio_supported", function (value) {
         value = JSON.parse(value);
@@ -3527,6 +3601,13 @@ function set_mode(mode) {
     }
     if (mode !== 'FREE_SKETCH') {
         close_free_sketch_modal();
+    }
+    if (mode !== 'RADIO') {
+        document.getElementById('radio_div').hidden = true;
+        clearTimeout(radio_status_timer);
+    } else {
+        document.getElementById('radio_div').hidden = false;
+        update_radio_controls();
     }
     if (mode == 'CGOL') {
         var ele = document.getElementsByName('cgolstyle');
@@ -3835,6 +3916,8 @@ function show_mode_controls(mode) {
         poll_flagquiz_state();
     } else if (mode == "FREE_SKETCH") {
         open_free_sketch_modal();
+    } else if (mode == "RADIO") {
+        update_radio_controls();
     }
 }
 

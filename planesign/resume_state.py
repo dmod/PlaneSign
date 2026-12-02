@@ -17,6 +17,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, NamedTuple
 
+import radio
 import shared_config
 import utilities
 from api import MAX_COLOR_MODE
@@ -96,6 +97,12 @@ def set_countdown(countdown):
     shared_config.data_dict["countdown_datetime"], shared_config.data_dict["countdown_message"] = countdown
 
 
+def radio_channel(value):
+    if type(value) is not int or not radio.is_channel(value):
+        raise ValueError("not an FM channel")
+    return value
+
+
 FIELDS = {
     # Used by __main__ to choose the startup mode, and to skip WELCOME when it is resumed.
     "mode": Field(read_mode, startup_mode, None),
@@ -110,6 +117,7 @@ FIELDS = {
     "countdown": Field(read_countdown, parse_countdown, set_countdown),
     # Space mode's tour or its Sun-Earth-Moon tellurion, which stays until the user picks another stop.
     "space_view": shared_value(shared_config.shared_space_view, int_from(0, 1)),
+    "radio_frequency": shared_value(shared_config.shared_radio_frequency, radio_channel),
 }
 
 

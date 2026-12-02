@@ -31,6 +31,9 @@ DEFAULT_BRIGHTNESS=80
 #range min 0 max 100 - Audio volume at power-on (%); restarts and updates keep the current volume
 DEFAULT_VOLUME=35
 
+#text - FM radio: rtl_tcp SDR server as host or host:port (port 1234 if left out); leave empty to hide the Radio mode
+RADIO_SERVER=
+
 #number min 0 max 100000 - Closest plane altitude limit (feet)
 CLOSEST_HEIGHT_LIMIT=10000
 

@@ -49,6 +49,16 @@ shared_outside_lab_version = Value("i", 0)
 
 free_sketch_pixels = Array("B", 128 * 32 * 3)
 
+# Radio mode: the tuned frequency in Hz (radio.py keeps it in range), and a wake-up for its paused worker.
+shared_radio_frequency = Value("i", 98_100_000)
+shared_radio_wake = Event()
+
+# The USB speaker is one ALSA hw device, which only one player can open at a time. The radio holds it for
+# as long as it plays, so other sounds claim it first (utilities.claim_speaker) and the radio steps aside
+# until every claim is released. Both are changed only under speaker_claims' lock.
+speaker_claims = Value("i", 0)
+radio_holds_speaker = Value("b", 0)
+
 # Wall clock as [fake_base, real_base, speed]: now = fake_base + (time.time() - real_base) * speed.
 # The default [0, 0, 1] is the real clock. Read and set it through psclock.py.
 clock_state = Array("d", [0.0, 0.0, 1.0])

@@ -423,6 +423,20 @@
           <p id="outside_status" class="outside_status" role="status">Loading local sky and weather...</p>
         </div>
         <button id="HORSE_RACE" class="mode_button" onclick="set_mode(this.id)">Horse Race 🐎</button>
+        <button id="RADIO" class="mode_button" onclick="set_mode(this.id)" hidden>Radio 📻</button>
+        <div id="radio_div" class="radio_controls" hidden>
+          <p class="radio_now"><span id="radio_frequency">--.-</span> MHz</p>
+          <p id="radio_state" class="radio_state" role="status"></p>
+          <div class="radio_row" role="group" aria-label="Step the frequency">
+            <button type="button" class="radio_button" onclick="step_radio(-1)" aria-label="Down 0.2 MHz">−0.2</button>
+            <button type="button" class="radio_button" onclick="step_radio(1)" aria-label="Up 0.2 MHz">+0.2</button>
+          </div>
+          <form class="radio_row" onsubmit="tune_radio(document.getElementById('radio_frequency_input').value); return false;">
+            <input id="radio_frequency_input" type="number" min="87.9" max="107.9" step="0.2" inputmode="decimal" placeholder="MHz" aria-label="Frequency in MHz">
+            <button type="submit" class="radio_button">Tune</button>
+          </form>
+          <p id="radio_error" class="radio_error" role="alert"></p>
+        </div>
         <button id="FREE_SKETCH" class="mode_button" onclick="set_mode(this.id); open_free_sketch_modal()">Free Sketch</button>
         <button id="SANTA" class="mode_button" onclick="set_mode(this.id)">Christmas</button>
       </fieldset>

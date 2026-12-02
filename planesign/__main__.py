@@ -104,6 +104,7 @@ import planes
 import plants
 import pong
 import psclock
+import radio
 import resume_state
 import santa
 import satellite
@@ -354,6 +355,7 @@ tides_data_process = Process(target=run_worker, name="TidesData", args=(tides.ge
 nfl_data_process = Process(target=run_worker, name="NFLData", args=(nfl.get_nfl_data_worker, shared_config.data_dict))
 mlb_data_process = Process(target=run_worker, name="MLBData", args=(mlb.get_mlb_data_worker, shared_config.data_dict))
 outside_data_process = Process(target=run_worker, name="OutsideData", args=(outside.get_outside_data_worker, shared_config.data_dict))
+radio_process = Process(target=run_worker, name="Radio", args=(radio.get_radio_worker, shared_config.data_dict))
 
 utilities.read_config()
 
@@ -380,8 +382,11 @@ if not startup_mode:
     if startup_mode not in startup_mode_names():
         logging.warning(f"DEFAULT_MODE {startup_mode!r} is not a mode the sign can start in, using PLANES_ALERT")
         startup_mode = "PLANES_ALERT"
+if startup_mode == "RADIO" and not radio.radio_available():
+    logging.warning("The radio needs RADIO_SERVER and a speaker, starting in PLANES_ALERT instead")
+    startup_mode = "PLANES_ALERT"
 
-workers = [(api_server_process, 5), (plane_data_process, 10), (weather_data_process, 10), (tides_data_process, 10), (nfl_data_process, 10), (mlb_data_process, 10), (outside_data_process, 5)]
+workers = [(api_server_process, 5), (plane_data_process, 10), (weather_data_process, 10), (tides_data_process, 10), (nfl_data_process, 10), (mlb_data_process, 10), (outside_data_process, 5), (radio_process, 8)]
 ps = None
 exit_code = 0
 try:

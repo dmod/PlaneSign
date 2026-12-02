@@ -22,6 +22,7 @@ import outside
 import outside_lab
 import planes
 import psclock
+import radio
 import shared_config
 import space
 import utilities
@@ -45,7 +46,9 @@ app.register_blueprint(outside_lab.blueprint)
 config_lock = threading.Lock()
 
 # Choices for "#select" settings in sign.conf.sample, built here so the web UI never hardcodes them.
-CONFIG_SELECT_OPTIONS = {"DEFAULT_MODE": startup_mode_names}
+CONFIG_SELECT_OPTIONS = {"DEFAULT_MODE": lambda: [name for name in startup_mode_names() if name != "RADIO" or radio.radio_available()]}
+# Checks for "#text" settings whose values the sign parses.
+CONFIG_TEXT_CHECKS = {"RADIO_SERVER": radio.server_error}
 
 # Color modes 0-5 are the presets in custom_message.py; from 6 up a value is 6 + 0xRRGGBB from the color picker.
 CUSTOM_COLOR_OFFSET = 6
@@ -101,6 +104,8 @@ def config_value_error(datatype, value):
         return None if value in ("true", "false") else f"{key} must be true or false"
     if kind == "select":
         return None if value in CONFIG_SELECT_OPTIONS[key]() else f"{key} is not one of its choices"
+    if kind == "text":
+        return CONFIG_TEXT_CHECKS[key](value) if key in CONFIG_TEXT_CHECKS else None
     if kind not in ("number", "range"):
         return None
     try:
@@ -553,6 +558,8 @@ def serve_stamp_image(stamp_id):
 def set_mode(mode):
     if mode not in DisplayMode.__members__:
         return bad_request("Unknown mode")
+    if mode == "RADIO" and not radio.radio_available():
+        return bad_request("The radio needs an rtl_tcp server (RADIO_SERVER) and a speaker")
     shared_config.shared_mode.value = DisplayMode[mode].value
     if mode == "SPACE":
         # The Space button starts the tour; the tellurion has its own button (/space/tour/sun-earth-moon)
@@ -1002,7 +1009,10 @@ def _validate_sound_filename(filename):
 
 
 def _wait_for_sound(process, sound_id):
-    returncode = process.wait()
+    try:
+        returncode = process.wait()
+    finally:
+        utilities.release_speaker()
     if returncode != 0:
         logging.error("Sound playback failed for %s (exit code %s)", sound_id, returncode)
 
@@ -1012,6 +1022,40 @@ def is_audio_supported():
     if shared_config.emulated_display:
         return jsonify(True)
     return jsonify(shared_config.audio_device is not None)
+
+
+@app.route("/is_radio_supported")
+def is_radio_supported():
+    return jsonify(radio.radio_available())
+
+
+def radio_state():
+    frequency = shared_config.shared_radio_frequency.value
+    status = radio.current_status()
+    return jsonify({"ok": True, "frequency": frequency, "frequency_mhz": radio.format_mhz(frequency), "state": status.get("state", "idle"), "audio": status.get("audio")})
+
+
+@app.route("/radio/status")
+def get_radio_status():
+    return radio_state()
+
+
+@app.route("/radio/tune/<mhz>")
+def tune_radio(mhz):
+    hz = radio.parse_mhz(mhz)
+    if hz is None:
+        return bad_request(f"Frequency must be from {radio.format_mhz(radio.MIN_HZ)} to {radio.format_mhz(radio.MAX_HZ)} MHz")
+    radio.tune(hz)
+    return radio_state()
+
+
+@app.route("/radio/step/<int(signed=True):channels>")
+def step_radio(channels):
+    """Move up or down by whole 200 kHz channels."""
+    if not 0 < abs(channels) <= radio.MAX_STEP_CHANNELS:
+        return bad_request(f"Step by 1 to {radio.MAX_STEP_CHANNELS} channels")
+    radio.tune(shared_config.shared_radio_frequency.value + channels * radio.CHANNEL_HZ)
+    return radio_state()
 
 
 @app.route("/play_mic_audio", methods=["POST"])
@@ -1046,7 +1090,11 @@ def play_mic_audio():
         with tempfile.NamedTemporaryFile(prefix="planesign-mic-", suffix=".wav") as f:
             f.write(request_data)
             f.flush()
-            subprocess.run(["/usr/bin/aplay", "--quiet", "-D", utilities.get_audio_playback_device(), f.name], capture_output=True, text=True, check=True, timeout=duration + 10)
+            utilities.claim_speaker()
+            try:
+                subprocess.run(["/usr/bin/aplay", "--quiet", "-D", utilities.get_audio_playback_device(), f.name], capture_output=True, text=True, check=True, timeout=duration + 10)
+            finally:
+                utilities.release_speaker()
     except subprocess.CalledProcessError as exc:
         logging.error("Microphone playback failed: %s", exc.stderr)
         return jsonify({"ok": False, "error": "Could not play microphone audio on the sign"}), 500
@@ -1076,9 +1124,11 @@ def play_a_sound(sound_id):
 
     logging.info(f"Playing sound: {sound_id}")
 
+    utilities.claim_speaker()
     try:
         process = subprocess.Popen(utilities.mp3_playback_command(path))
     except OSError:
+        utilities.release_speaker()
         logging.exception("Could not start sound playback")
         return jsonify({"ok": False, "error": "Sound playback is unavailable"}), 503
     threading.Thread(target=_wait_for_sound, args=(process, sound_id), daemon=True).start()

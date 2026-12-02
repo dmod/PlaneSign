@@ -271,6 +271,7 @@ class Music:
         self.track = None
         self.position = 0
         self.loop = False
+        self.claimed = False
         if self.enabled:
             self._open()
 
@@ -285,6 +286,9 @@ class Music:
             return
 
         command = ["/usr/bin/aplay", "--quiet", "-t", "raw", "-f", "S16_LE", "-c", "2", "-r", str(MUSIC_RATE), "--buffer-time=40000", "--period-time=10000", "-D", utilities.get_audio_playback_device()]
+        # Switching straight from the radio can find it still holding the speaker.
+        utilities.claim_speaker()
+        self.claimed = True
         try:
             self.player = subprocess.Popen(command, stdin=subprocess.PIPE, bufsize=0)
         except OSError:
@@ -340,8 +344,13 @@ class Music:
 
     def close(self):
         self.closing.set()
-        if self.player is None:
-            return
+        if self.player is not None:
+            self._stop_player()
+        if self.claimed:
+            utilities.release_speaker()
+            self.claimed = False
+
+    def _stop_player(self):
         if self.feeder is not None:
             self.feeder.join(timeout=1)
             if self.feeder.is_alive():
