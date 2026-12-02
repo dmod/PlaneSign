@@ -23,6 +23,9 @@ Space mode flies a camera around a brass orrery floating in space: an overview t
 - The month's time-lapse moves the Moon at its mean rates in its real, tilted orbit (`swept_moon`), so the eclipses it passes through are the real ones. Dates shown for them come from the real new and full moons in `Sky.lunar`; the sweep's own day count can be a day out.
 - The phase, cards and eclipse search are refreshed only during the first view, so the time-lapse in the second never changes course halfway round.
 - The dust-plane sunbeams and the Moon's orbit ring only read from above and slice the frame when seen edge-on, so they fade with `_overhead`. The swoop's two shots take turns; one whose camera would end up inside Earth or the Moon gives way to the other.
+- The tellurion has its own vivid sky, blended in by `spotlight`, so the tour's sky stays exactly as it was. The vivid colors come from a second random generator: drawing anything new from the tour catalog's generator would move every tour star. Its deep field exists because the long lens from above frames only a dozen catalog stars; it fades out as the lens widens, or the wide shots would show a dense patch of sky.
+- Star flashes are a function of the star and the clock, never of `random`, so every frame of a moment draws the same ones. Their rate falls with a wider lens, which takes in far more stars.
+- The tellurion's foreground is saturated color on deep black. Grey or pale lines read as muted on the LEDs, and the sunbeams must keep black between their rays: a broad, faint haze looks brown.
 
 ## Text
 - A card line holds at most 16 characters of 5x7 beside the planet, and 13 under the tellurion's Moon. Check the longest live values (light-minutes, constellation names, rise and set times in 12- and 24-hour form), not typical ones.

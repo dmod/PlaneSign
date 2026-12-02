@@ -44,9 +44,15 @@ CITY_LIGHT = np.array((255, 178, 84), np.float32)
 OCEAN_GLINT = np.array((255, 236, 200), np.float32)
 CLOUD = np.array((242, 246, 255), np.float32)
 SUNRISE_AIR = np.array((255, 150, 90), np.float32)
-BEAM = np.array((255, 196, 120), np.float32)
-LUNAR_TRACK = np.array((96, 104, 124), np.float32)
-MOONLIGHT = np.array((206, 214, 236), np.float32)
+BEAM = np.array((255, 176, 84), np.float32)
+# The tellurion's foreground, saturated so it stands out against deep black: the Moon's orbit as a neon ring (deep
+# blue, cyan in its trail, white hot just behind the Moon), gold phase ticks and arm, and Earth's trail
+RING = np.array((26, 70, 230), np.float32)
+RING_TRAIL = np.array((30, 190, 255), np.float32)
+RING_HOT = np.array((190, 250, 255), np.float32)
+TICK = np.array((255, 178, 40), np.float32)
+GOLD = np.array((255, 160, 30), np.float32)
+EARTH_TRAIL = np.array((30, 150, 255), np.float32)
 
 
 def normalize(v):
@@ -219,9 +225,13 @@ class Points:
         x, y, rgb, depth = x[keep], y[keep], rgb[keep], depth[keep]
         x0, y0 = np.floor(x), np.floor(y)
         fx, fy = x - x0, y - y0
-        if sharpness:  # pull weight toward the nearest pixel so still points stay crisp
-            fx = fx + sharpness * (fx * fx * (3 - 2 * fx) - fx)
-            fy = fy + sharpness * (fy * fy * (3 - 2 * fy) - fy)
+        # Pull weight toward the nearest pixel so still points stay crisp; past 1, pull again, so points sit
+        # almost wholly in one pixel and split only briefly as they cross into the next
+        while sharpness > 0:
+            pull = min(sharpness, 1.0)
+            fx = fx + pull * (fx * fx * (3 - 2 * fx) - fx)
+            fy = fy + pull * (fy * fy * (3 - 2 * fy) - fy)
+            sharpness -= 1
         xi, yi = x0.astype(np.int64), y0.astype(np.int64)
         taps_x = np.concatenate((xi, xi + 1, xi, xi + 1))
         taps_y = np.concatenate((yi, yi, yi + 1, yi + 1))
@@ -285,25 +295,88 @@ def _star_catalog():
     brightness = np.concatenate((10 + 235 * rng.uniform(0, 1, len(field_stars)) ** 7, 7 + 46 * rng.uniform(0, 1, len(band)) ** 3))
     tints = np.array(((1, 1, 1), (0.74, 0.86, 1), (1, 0.86, 0.66), (1, 0.7, 0.5)))
     tint = tints[rng.choice(4, len(directions), p=(0.5, 0.25, 0.17, 0.08))]
-    return directions, brightness[:, None] * tint, rng.uniform(0, math.tau, len(directions)), rng.uniform(0.5, 1.6, len(directions))
+    phase, speed = rng.uniform(0, math.tau, len(directions)), rng.uniform(0.5, 1.6, len(directions))
+    # The tellurion's look, drawn from a second generator so the tour's sky stays exactly as it was: fewer of the
+    # faint specks, which read as grey dust on the LEDs, and the rest brighter and in saturated color
+    vivid = np.random.default_rng(1969)  # Apollo 11
+    faint = np.concatenate((brightness[: len(field_stars)] < 30, np.ones(len(band), bool)))
+    kept = ~faint | (vivid.uniform(0, 1, len(directions)) < np.where(np.arange(len(directions)) < len(field_stars), 0.4, 0.22))
+    bold = np.where(kept, np.concatenate((26 + 1.08 * (brightness[: len(field_stars)] - 10), 22 + 2.6 * (brightness[len(field_stars) :] - 7))), 0)
+    return StarField(directions, brightness[:, None] * tint, bold[:, None] * _vivid_tints(vivid, len(directions)), phase, speed, vivid.uniform(0, 1, len(directions)), np.zeros(len(directions), bool))
+
+
+DEEP_FIELD_COUNT, DEEP_FIELD_REACH = 3600, math.radians(34)
+
+
+def _deep_field():
+    """Extra stars, for the tellurion only, around the south ecliptic pole: its long lens looks down past Earth at
+    that patch of sky all year, and would otherwise frame barely a dozen stars."""
+    count = DEEP_FIELD_COUNT
+    rng = np.random.default_rng(1610)  # Galileo's Starry Messenger
+    z = rng.uniform(math.cos(DEEP_FIELD_REACH), 1, count)
+    around = rng.uniform(0, math.tau, count)
+    ring = np.sqrt(1 - z * z)
+    directions = np.stack((ring * np.cos(around), ring * np.sin(around), -z), axis=-1)
+    bold = 34 + 221 * rng.uniform(0, 1, count) ** 2.6
+    phase, speed = rng.uniform(0, math.tau, count), rng.uniform(0.5, 1.6, count)
+    return StarField(directions, np.zeros((count, 3)), bold[:, None] * _vivid_tints(rng, count), phase, speed, rng.uniform(0, 1, count), np.ones(count, bool))
+
+
+# Saturated star colors, hot blue to cool red with a little cyan and violet, for the tellurion: on the LEDs the
+# pale tints of real stars read as grey
+VIVID_TINTS = np.array(((90, 150, 255), (150, 192, 255), (70, 220, 255), (236, 242, 255), (255, 208, 100), (255, 146, 56), (255, 84, 64), (214, 116, 255)), np.float32) / 255
+VIVID_SHARE = (0.21, 0.19, 0.1, 0.15, 0.15, 0.1, 0.06, 0.04)
+
+
+def _vivid_tints(rng, count):
+    return VIVID_TINTS[rng.choice(len(VIVID_TINTS), count, p=VIVID_SHARE)]
+
+
+@dataclass(frozen=True)
+class StarField:
+    directions: np.ndarray
+    pale: np.ndarray  # the orrery's color and brightness
+    vivid: np.ndarray  # the tellurion's
+    phase: np.ndarray
+    speed: np.ndarray
+    seed: np.ndarray  # 0 to 1, sets the rhythm of the star's flashes
+    deep: np.ndarray  # stars of the deep field, which fade out as the lens widens
+
+    def __getitem__(self, keep):
+        return StarField(*(getattr(self, name)[keep] for name in self.__dataclass_fields__))
+
+    def __add__(self, other):
+        return StarField(*(np.concatenate((getattr(self, name), getattr(other, name))) for name in self.__dataclass_fields__))
 
 
 STARS = _star_catalog()
+ALL_STARS = STARS + _deep_field()
+# A flash lasts FLASH_SECONDS, and a star flashes in FLASH_CHANCE of its beats when seen through FLASH_LENS, the
+# tellurion's long lens from above, where about a hundred stars fill the frame. A wider lens takes in many more
+# stars, so each flashes proportionally less often and the sky never turns to glitter.
+FLASH_SECONDS, FLASH_CHANCE, FLASH_LENS = 1.0, 0.6, 360.0
 
 
-def draw_stars(points, camera, elapsed, previous=None):
-    directions, color, phase, speed = STARS
-    view = directions @ camera.axes.T
+def draw_stars(points, camera, elapsed, previous=None, vivid=0.0):
+    """The sky. vivid, 0 to 1, turns it into the tellurion's: brighter, saturated, deeper and flashing."""
+    stars = ALL_STARS if vivid > 0 else STARS
+    view = stars.directions @ camera.axes.T
     z = view[:, 2]
-    front = z > 0.2
-    view, z, color, phase, speed = view[front], z[front], color[front], phase[front], speed[front]
-    x = camera.center_x + camera.focal * view[:, 0] / z
-    y = CENTER_Y - camera.focal * view[:, 1] / z
-    on = (x > -2) & (x < WIDTH + 1) & (y > -2) & (y < HEIGHT + 1)
-    x, y, color = x[on], y[on], color[on] * (0.8 + 0.2 * np.sin(phase[on] + elapsed * speed[on]))[:, None]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        x = camera.center_x + camera.focal * view[:, 0] / z
+        y = CENTER_Y - camera.focal * view[:, 1] / z
+    on = (z > 0.2) & (x > -2) & (x < WIDTH + 1) & (y > -2) & (y < HEIGHT + 1)
+    stars, x, y = stars[on], x[on], y[on]
+    presence = None
+    if vivid > 0:
+        presence = vivid * np.where(stars.deep, float(smoothstep(150, 320, camera.focal)), 1.0)
+        color = stars.pale * (1 - vivid) * (0.8 + 0.2 * np.sin(stars.phase + elapsed * stars.speed))[:, None]
+        color = color + stars.vivid * (presence * (0.72 + 0.28 * np.sin(stars.phase + elapsed * stars.speed * 1.7)))[:, None]
+    else:
+        color = stars.pale * (0.8 + 0.2 * np.sin(stars.phase + elapsed * stars.speed))[:, None]
     if previous is not None:
         # Streak stars across the path they swept since the last frame, so fast pans read as motion
-        pview = directions[front][on] @ previous.axes.T
+        pview = stars.directions @ previous.axes.T
         pz = np.maximum(pview[:, 2], 0.2)
         px = previous.center_x + previous.focal * pview[:, 0] / pz
         py = CENTER_Y - previous.focal * pview[:, 1] / pz
@@ -317,6 +390,47 @@ def draw_stars(points, camera, elapsed, previous=None):
             points.add(sx, sy, color[star] * fade[:, None])
             return
     points.add(x, y, color)
+    if presence is not None:
+        # The brightest wear a faint cross even at rest, the sky's jewels
+        jewel = color.max(axis=1) > 150
+        if jewel.any():
+            glint = color[jewel] * (0.22 * smoothstep(150, 230, color[jewel].max(axis=1)))[:, None]
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                points.add(x[jewel] + dx, y[jewel] + dy, glint)
+        _star_flashes(points, stars, x, y, presence, elapsed, FLASH_CHANCE * min(1.0, camera.focal / FLASH_LENS))
+
+
+def _star_flashes(points, stars, x, y, presence, elapsed, chance):
+    """Now and then a star flares, white hot, and throws out a four-pointed glint in its own color.
+
+    Each star keeps its own rhythm, and whether it flares in a given beat comes from a hash of the beat, so the
+    flashes fall irregularly but every frame of a moment draws the same ones.
+    """
+    seed = stars.seed
+    period = 9.0 + 14.0 * seed
+    shifted = elapsed + 97.0 * seed
+    beat = np.floor(shifted / period)
+    roll = np.sin(seed * 12.9898 + beat * 78.233) * 43758.5453
+    roll -= np.floor(roll)
+    start = (roll * 7.77 % 1.0) * (period - FLASH_SECONDS)
+    age = shifted - beat * period - start
+    lit = (roll < chance) & (age > 0) & (age < FLASH_SECONDS) & (presence > 0.01)
+    if not lit.any():
+        return
+    age, x, y = age[lit], np.round(x[lit]), np.round(y[lit])  # whole pixels, so the glint's arms stay one pixel wide
+    tint = stars.vivid[lit] / np.maximum(stars.vivid[lit].max(axis=1, keepdims=True), 1e-6)
+    glow = smoothstep(0.0, 0.05, age) * np.exp(-age / 0.28) * presence[lit]
+    points.add(x, y, (0.4 * tint + 0.6) * (330 * glow)[:, None])  # overdriven, so the core burns white
+    # Arms reach up to four pixels at the height of the flash and draw back in as it fades; a soft square of
+    # light fills the corners between them
+    reach = 1.2 + 3.3 * glow
+    weight = np.clip(1 - ARM_STEPS[None, :] / (reach[:, None] + 0.5), 0, 1) ** 1.2 * glow[:, None]
+    weight = np.concatenate((np.repeat(weight, 4, axis=1), np.repeat(0.25 * glow[:, None], 4, axis=1)), axis=1)
+    points.add((x[:, None] + GLINT_OFFSETS[:, 0]).ravel(), (y[:, None] + GLINT_OFFSETS[:, 1]).ravel(), (tint[:, None, :] * (255 * weight)[..., None]).reshape(-1, 3))
+
+
+ARM_STEPS = np.arange(1, 5, dtype=np.float32)
+GLINT_OFFSETS = np.array([(dx * k, dy * k) for k in ARM_STEPS for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))] + [(1, 1), (1, -1), (-1, 1), (-1, -1)], np.float32)
 
 
 # --- Spheres ----------------------------------------------------------------------------------------------
@@ -689,7 +803,8 @@ def _sunlit_dust(color, camera, state, occluders, elapsed, strength):
     plane = camera.eye + np.where(seen, t, 0)[:, None] * rays
     from_sun = np.hypot(plane[:, 0], plane[:, 1])
     falloff = (sb.BODIES["earth"].track / np.maximum(from_sun, sb.SUN.radius)) ** 1.5
-    glow = strength * 0.075 * falloff * _streaks(np.arctan2(plane[:, 1], plane[:, 0]), elapsed) ** 1.5 * sun_visible(plane, occluders)
+    # Raised to a high power, the ripples leave distinct golden rays with deep black between them rather than a haze
+    glow = strength * 0.14 * falloff * _streaks(np.arctan2(plane[:, 1], plane[:, 0]), elapsed) ** 2.5 * sun_visible(plane, occluders)
     glow = np.maximum(np.where(seen, glow, 0) - GLOW_FLOOR, 0)
     color += glow.reshape(HEIGHT, WIDTH, 1) * BEAM
 
@@ -819,12 +934,14 @@ def _draw_tracks(points, camera, state):
     # The tellurion keeps only the glow trailing Earth, and only from above: edge-on it slices across the frame
     base = 1.0 - state.spotlight
     glow = np.where(TRACK_KEYS[track] == "earth", 1.0 - state.spotlight * (1 - _overhead(camera)), base)
-    rgb = (TRACK * base + TRACK_COLORS[track] * (trail * glow)[:, None]) * (length * clear * _depth_cue(camera, z))[:, None]
+    hue = np.where((TRACK_KEYS[track] == "earth")[:, None], TRACK_COLORS[track] + (EARTH_TRAIL - TRACK_COLORS[track]) * state.spotlight, TRACK_COLORS[track])
+    rgb = (TRACK * base + hue * (trail * glow)[:, None]) * (length * clear * _depth_cue(camera, z))[:, None]
     points.add(x, y, rgb, z)
 
 
-def _draw_rods(points, camera, starts, ends, strengths):
-    """Brass rods lit by the Sun, with a glint wherever a rod catches it toward the camera."""
+def _draw_rods(points, camera, starts, ends, strengths, gold=0.0):
+    """Brass rods lit by the Sun, with a glint wherever a rod catches it toward the camera. gold, 0 to 1, polishes
+    them to the tellurion's bright gold."""
     strengths = np.asarray(strengths, float)
     if not strengths.any():
         return
@@ -842,7 +959,8 @@ def _draw_rods(points, camera, starts, ends, strengths):
     along = (light * axis).sum(1)
     diffuse = np.sqrt(np.clip(1 - along * along, 0, 1))
     glint = np.exp(-(((normalize(light + view) * axis).sum(1)) ** 2) / 0.003)
-    rgb = (BRASS * (0.2 + 0.5 * diffuse)[:, None] + BRASS_GLINT * glint[:, None]) * (strengths[rod] * 0.75 * length * _depth_cue(camera, z))[:, None]
+    metal = BRASS + (GOLD - BRASS) * gold
+    rgb = (metal * (0.2 + 0.5 * diffuse)[:, None] + BRASS_GLINT * glint[:, None]) * (strengths[rod] * (0.75 + 0.35 * gold) * length * _depth_cue(camera, z))[:, None]
     points.add(x, y, rgb, z)
 
 
@@ -862,8 +980,9 @@ def _draw_arms(points, camera, state):
 
 
 def _draw_lunar_rig(points, camera, state):
-    """The tellurion's Moon: its orbit around Earth with a silver trail, ticks where the phases fall (fixed
-    against the sunlight) and a small brass arm out from Earth's post that carries it round like a clock hand."""
+    """The tellurion's Moon: its orbit around Earth as a neon ring, white hot in the trail the Moon leaves behind it,
+    gold ticks where the phases fall (fixed against the sunlight), which flare as the Moon reaches them, and a small
+    gold arm out from Earth's post that carries it round like a clock hand."""
     spot = state.spotlight * _overhead(camera)
     if spot <= 0.01:
         return
@@ -879,21 +998,23 @@ def _draw_lunar_rig(points, camera, state):
         world = earth + distance * (np.cos(theta)[:, None] * a + np.sin(theta)[:, None] * b)
         x, y, z = camera.project(world)
         behind = (-theta) % math.tau
-        trail = np.exp(-behind / 1.2) * (behind < math.pi)
-        clear = smoothstep(moon_radius * 1.1, moon_radius * 2.6, 2 * distance * np.abs(np.sin(theta / 2)))
-        rgb = (LUNAR_TRACK + MOONLIGHT * 0.45 * trail[:, None]) * (length * clear * spot * _depth_cue(camera, z))[:, None]
-        points.add(x, y, rgb, z)
+        trail = np.exp(-behind / 1.3) * (behind < 1.9 * math.pi)
+        clear = smoothstep(moon_radius * 1.2, moon_radius * 2.0, 2 * distance * np.abs(np.sin(theta / 2)))
+        rgb = RING + RING_TRAIL * trail[:, None] + RING_HOT * (0.8 * trail**3)[:, None]
+        points.add(x, y, rgb * (length * clear * spot * _depth_cue(camera, z))[:, None], z)
     # New, first quarter, full and last quarter: where the Moon must be for each, whatever the date
     sunward = unit(-earth - normal * (-earth @ normal))
     quarter = cross(normal, sunward)
-    for direction, level in ((sunward, 0.45), (quarter, 0.75), (-sunward, 1.0), (-quarter, 0.75)):
-        tick = earth + direction[None, :] * (distance + np.array((0.028, 0.045)))[:, None]
+    for direction, level in ((sunward, 0.55), (quarter, 0.8), (-sunward, 1.0), (-quarter, 0.8)):
+        reached = math.exp(-((math.acos(max(-1.0, min(1.0, float(a @ direction)))) / 0.14) ** 2))
+        tick = earth + direction[None, :] * (distance + np.array((0.024, 0.038, 0.052)))[:, None]
         x, y, z = camera.project(tick)
-        points.add(x, y, np.tile(BRASS_GLINT * 0.5 * level * spot, (2, 1)), z)
+        glow = TICK * level * (1 + 0.8 * reached) + BRASS_GLINT * reached
+        points.add(x, y, np.tile(glow * spot, (3, 1)) * np.array((1.0, 0.85, 0.5))[:, None], z)
     moon = earth + state.moon_direction * distance
     joint = earth - np.array((0.0, 0.0, earth_radius(state) + 0.05))
     elbow = np.array((moon[0], moon[1], joint[2]))
-    _draw_rods(points, camera, [joint, elbow], [elbow, moon - np.array((0.0, 0.0, moon_radius))], [spot, spot])
+    _draw_rods(points, camera, [joint, elbow], [elbow, moon - np.array((0.0, 0.0, moon_radius))], [spot, spot], gold=1.0)
 
 
 def _draw_belt(points, camera, state):
@@ -961,8 +1082,8 @@ class _Sphere:
 def render(state, camera, elapsed, previous=None):
     """The scene as float RGB (HEIGHT, WIDTH, 3), before text."""
     background = Points()
-    draw_stars(background, camera, elapsed, previous)
-    color = background.render(sharpness=0.8)
+    draw_stars(background, camera, elapsed, previous, state.spotlight)
+    color = background.render(sharpness=0.8 + 1.2 * state.spotlight)
     zbuf = np.full((HEIGHT, WIDTH), np.inf, np.float32)
     spot = state.spotlight
     earth, earth_size = state.positions["earth"], earth_radius(state)
