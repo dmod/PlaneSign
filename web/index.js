@@ -291,6 +291,7 @@ window.onload = function () {
     get_audio_support();
     get_radio_support();
     setup_matrix_preview();
+    setup_radio_dial();
     setup_free_sketch();
     setup_flagquiz_drawing();
 
@@ -3265,8 +3266,113 @@ function update_radio_controls() {
     radio_status_timer = setTimeout(update_radio_controls, 2000);
 }
 
-function show_radio_status(status) {
-    document.getElementById("radio_frequency").textContent = status.frequency_mhz;
+// The tuning dial covers the North American FM channels, 87.9-107.9 MHz in 0.2 MHz steps, in tenths of a MHz.
+var RADIO_MIN = 879;
+var RADIO_MAX = 1079;
+var RADIO_STEP = 2;
+var RADIO_DIAL_INSET = 20;  // px kept free at each end of the dial; 108 lies just past the last channel, 107.9
+var radio_tenths = null;
+var radio_dragging = false;
+// While the dial shows a frequency the sign has not confirmed yet, polled status must not move it back.
+var radio_local_until = 0;
+var radio_key_timer = null;
+
+function radio_snap(tenths) {
+    var channel = Math.round((tenths - RADIO_MIN) / RADIO_STEP);
+    return RADIO_MIN + RADIO_STEP * Math.max(0, Math.min((RADIO_MAX - RADIO_MIN) / RADIO_STEP, channel));
+}
+
+function radio_dial_x(tenths) {
+    var fraction = (tenths - RADIO_MIN) / (RADIO_MAX - RADIO_MIN);
+    return "calc(" + RADIO_DIAL_INSET + "px + (100% - " + 2 * RADIO_DIAL_INSET + "px) * " + fraction + ")";
+}
+
+function show_radio_frequency(tenths) {
+    radio_tenths = tenths;
+    var mhz = (tenths / 10).toFixed(1);
+    document.getElementById("radio_frequency").textContent = mhz;
+    document.getElementById("radio_needle").style.left = radio_dial_x(tenths);
+    document.getElementById("radio_dial").setAttribute("aria-valuenow", mhz);
+}
+
+function setup_radio_dial() {
+    // About 540 px: room for the brass buttons and a dial wider than the mode buttons' column.
+    var strut = document.getElementById("radio_strut");
+    for (var i = 0; i < 11; i++) {
+        strut.append(document.createElement("span"));
+    }
+
+    var dial = document.getElementById("radio_dial");
+    for (var mhz = 88; mhz <= 108; mhz++) {
+        var tick = document.createElement("div");
+        tick.className = "radio_tick";
+        tick.style.left = radio_dial_x(mhz * 10);
+        tick.style.height = (mhz % 4 === 0 ? 16 : mhz % 2 === 0 ? 10 : 6) + "px";
+        dial.append(tick);
+        if (mhz % 4 === 0) {
+            var label = document.createElement("div");
+            label.className = mhz % 8 === 4 ? "radio_label radio_label_minor" : "radio_label";
+            label.style.left = radio_dial_x(mhz * 10);
+            label.textContent = mhz;
+            dial.append(label);
+        }
+    }
+
+    function from_x(client_x) {
+        var box = dial.getBoundingClientRect();
+        var left = box.left + RADIO_DIAL_INSET;
+        var width = box.width - 2 * RADIO_DIAL_INSET;
+        return radio_snap(RADIO_MIN + (RADIO_MAX - RADIO_MIN) * Math.max(0, Math.min(1, (client_x - left) / width)));
+    }
+
+    // The needle follows the finger, but the sign is retuned only on release, not for every channel passed.
+    dial.addEventListener("pointerdown", function (e) {
+        e.preventDefault();  // no text selection or scrolling while dragging
+        dial.setPointerCapture(e.pointerId);
+        dial.focus();
+        radio_dragging = true;
+        show_radio_frequency(from_x(e.clientX));
+    });
+    dial.addEventListener("pointermove", function (e) {
+        if (radio_dragging) {
+            show_radio_frequency(from_x(e.clientX));
+        }
+    });
+    function release() {
+        if (radio_dragging) {
+            radio_dragging = false;
+            radio_local_until = Date.now() + 3000;
+            tune_radio((radio_tenths / 10).toFixed(1));
+        }
+    }
+    dial.addEventListener("pointerup", release);
+    dial.addEventListener("pointercancel", release);
+
+    dial.addEventListener("keydown", function (e) {
+        var moves = { ArrowLeft: -RADIO_STEP, ArrowDown: -RADIO_STEP, ArrowRight: RADIO_STEP, ArrowUp: RADIO_STEP, PageDown: -10, PageUp: 10 };
+        var target = e.key in moves ? radio_tenths + moves[e.key] : e.key === "Home" ? RADIO_MIN : e.key === "End" ? RADIO_MAX : null;
+        if (target === null || radio_tenths === null) {
+            return;
+        }
+        e.preventDefault();
+        show_radio_frequency(radio_snap(target));
+        radio_local_until = Date.now() + 3000;
+        // Held arrow keys repeat; send once they settle.
+        clearTimeout(radio_key_timer);
+        radio_key_timer = setTimeout(function () {
+            tune_radio((radio_tenths / 10).toFixed(1));
+        }, 300);
+    });
+}
+
+// confirmed: the reply to this page's own tune or step, which always updates the dial.
+function show_radio_status(status, confirmed) {
+    if (confirmed) {
+        radio_local_until = 0;
+    }
+    if (!radio_dragging && Date.now() > radio_local_until) {
+        show_radio_frequency(Math.round(status.frequency / 100000));
+    }
     document.getElementById("radio_error").textContent = "";
 
     // Only why the radio is not playing; signal and station details are on the sign.
@@ -3284,9 +3390,10 @@ function radio_request(endpoint) {
             if (!resp.ok || !body || body.ok !== true) {
                 throw new Error((body && body.error) ? body.error : ("HTTP " + resp.status));
             }
-            show_radio_status(body);
+            show_radio_status(body, true);
         })
         .catch(function (err) {
+            radio_local_until = 0;
             document.getElementById("radio_error").textContent = err.message;
         });
 }

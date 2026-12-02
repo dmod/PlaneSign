@@ -1013,9 +1013,131 @@ legend {
 }
 
 .radio_now {
-  margin: 0 0 4px;
-  font-size: 140%;
+  margin: 0 0 8px;
+  font: bold 30px Georgia, serif;
+}
+
+/* Columns take their content's natural width. A row of narrow blocks that wraps, like the Space buttons, asks
+   for a wide column while the radio is open but lets it shrink in a narrow window; it has no height. */
+.radio_strut {
+  display: flex;
+  flex-wrap: wrap;
+  height: 0;
+  overflow: hidden;
+}
+
+.radio_strut span {
+  flex: 0 0 49px;
+}
+
+/* Vintage wood cabinet with a glass slide-rule dial and brass step buttons. */
+.radio_tuner {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  max-width: 540px;
+  margin: 0 auto 8px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.radio_cabinet {
+  flex: 1;
+  min-width: 0;
+  padding: 10px;
+  border: 3px solid #000;
+  border-radius: 12px;
+  background: repeating-linear-gradient(95deg, #6b3d1d 0 7px, #7a4724 7px 11px, #5d331a 11px 16px);
+}
+
+.radio_glass {
+  position: relative;
+  height: 84px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: radial-gradient(ellipse at 50% 40%, #fff2c8, #e9c97f 70%, #c79d4c);
+  box-shadow: inset 0 0 0 2px #8a6a2e, inset 0 6px 10px rgba(0, 0, 0, 0.25);
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+  container-type: inline-size;
+}
+
+.radio_glass:active {
+  cursor: grabbing;
+}
+
+.radio_glass:focus-visible {
+  box-shadow: inset 0 0 0 2px #8a6a2e, 0 0 0 3px #fff;
+}
+
+/* The glare on the glass. */
+.radio_glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.45), transparent 45%);
+  pointer-events: none;
+}
+
+.radio_tick {
+  position: absolute;
+  top: 18px;
+  width: 1px;
+  background: #4b3412;
+}
+
+.radio_label {
+  position: absolute;
+  top: 40px;
+  transform: translateX(-50%);
+  /* Shrinks with a narrow dial so neighbouring labels never touch. */
+  font: bold clamp(12px, 8.2cqw, 15px) Georgia, serif;
+  color: #3b2a0e;
+}
+
+/* A narrow dial (a desktop window below about 980 px) shows every other label. */
+@container (max-width: 175px) {
+  .radio_label_minor {
+    display: none;
+  }
+}
+
+.radio_brand {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  font: italic 12px Georgia, serif;
+  color: #6a4b18;
+  letter-spacing: 3px;
+}
+
+.radio_needle {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  margin-left: -1px;
+  background: #b01010;
+}
+
+.radio_brass {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border: 2px solid #3b2a0e;
+  border-radius: 50%;
+  color: #2a1a04;
+  background: radial-gradient(circle at 40% 35%, #f3d68b, #b78a32);
   font-weight: bold;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.radio_brass:active {
+  background: radial-gradient(circle at 40% 35%, #e2c272, #9c7428);
 }
 
 .radio_state,

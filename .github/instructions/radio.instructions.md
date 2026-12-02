@@ -33,6 +33,9 @@ applyTo: "planesign/radio.py, planesign/fm_demod.py, planesign/rtl_tcp.py, plane
 - US stations change their PS every few seconds as a word-by-word ticker, mid-cycle. Publish a PS only when every segment has arrived twice unchanged (`Text` confirmations), and reset the texts when the PI code changes, or the display shows mixes of two words or two stations.
 - Do not show call letters decoded from the PI code. Stations keep their PI after a call-sign change, so the RBDS formula gives wrong letters (102.7 WQSR broadcasts the PI of KDIR), and nothing in the RDS data reveals it. The PI is used only to notice a change of station.
 
+## Web Tuner
+- The dial's needle follows a drag locally, and the page calls `/radio/tune` once on release (arrow keys once they settle). Retuning on every channel passed would restart the worker's demodulator, RDS decoder and audio player dozens of times per drag. Polled status must not move the needle while a tune the page sent is unconfirmed.
+
 ## Availability
 - The mode needs `RADIO_SERVER` and a speaker; the emulator counts as having one. `radio.radio_available()` is the one check, and the web button (`/is_radio_supported`), `/set_mode`, the `DEFAULT_MODE` choices and the startup mode all use it. Keep them together, so the mode can never be chosen in a state it cannot play in.
 

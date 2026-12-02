@@ -426,11 +426,18 @@
         <button id="RADIO" class="mode_button" onclick="set_mode(this.id)" hidden>Radio 📻</button>
         <div id="radio_div" class="radio_controls" hidden>
           <p class="radio_now"><span id="radio_frequency">--.-</span> MHz</p>
-          <p id="radio_state" class="radio_state" role="status"></p>
-          <div class="radio_row" role="group" aria-label="Step the frequency">
-            <button type="button" class="radio_button" onclick="step_radio(-1)" aria-label="Down 0.2 MHz">−0.2</button>
-            <button type="button" class="radio_button" onclick="step_radio(1)" aria-label="Up 0.2 MHz">+0.2</button>
+          <div id="radio_strut" class="radio_strut" aria-hidden="true"></div>
+          <div class="radio_tuner">
+            <button type="button" class="radio_brass" onclick="step_radio(-1)" aria-label="Down 0.2 MHz">−.2</button>
+            <div class="radio_cabinet">
+              <div id="radio_dial" class="radio_glass" tabindex="0" role="slider" aria-label="Frequency" aria-valuemin="87.9" aria-valuemax="107.9">
+                <div class="radio_brand">PLANESIGN · FM</div>
+                <div id="radio_needle" class="radio_needle"></div>
+              </div>
+            </div>
+            <button type="button" class="radio_brass" onclick="step_radio(1)" aria-label="Up 0.2 MHz">+.2</button>
           </div>
+          <p id="radio_state" class="radio_state" role="status"></p>
           <form class="radio_row" onsubmit="tune_radio(document.getElementById('radio_frequency_input').value); return false;">
             <input id="radio_frequency_input" type="number" min="87.9" max="107.9" step="0.2" inputmode="decimal" placeholder="MHz" aria-label="Frequency in MHz">
             <button type="submit" class="radio_button">Tune</button>
