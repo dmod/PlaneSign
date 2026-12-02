@@ -32,7 +32,7 @@ from skyfield import almanac
 from skyfield.api import load_constellation_map, load_constellation_names, wgs84
 from skyfield.errors import EphemerisRangeError
 from skyfield.framelib import ecliptic_J2000_frame, itrs
-from space_scene import CENTER_X, HEIGHT, WIDTH, Camera, SceneState, normalize, render, smoothstep
+from space_scene import CENTER_X, CENTRAL_LIMIT, HEIGHT, MOON_DISK, MOON_POLE, PENUMBRA, SOLAR_LIMIT, SPOT_EARTH_RADIUS, SPOT_MOON_DISTANCE, SPOT_MOON_RADIUS, UMBRA, WIDTH, Camera, SceneState, disk_overlap, lunar_eclipse, normalize, render, smoothstep, solar_eclipse
 
 STOPS = ("sun", "mercury", "venus", "earth", "mars", "jupiter", "saturn", "uranus", "neptune")
 ORRERY = "orrery"
@@ -97,9 +97,11 @@ class Sky:
             normals[body.key] = normalize(np.cross(p.au, v.au_per_d))
         to_ecliptic = ecliptic_J2000_frame.rotation_at(t)
         to_earth = itrs.rotation_at(t)
-        moon = (self.moon - self.earth).at(t).frame_xyz(ecliptic_J2000_frame).km
+        moon, moon_velocity = (self.moon - self.earth).at(t).frame_xyz_and_velocity(ecliptic_J2000_frame)
         observer = self.place.at(t).frame_xyz(ecliptic_J2000_frame).km
-        return SceneState(positions, normals, (to_ecliptic @ to_earth[0], to_ecliptic @ to_earth[2]), normalize(moon), normalize(observer))
+        earth_axes = (to_ecliptic @ to_earth[0], to_ecliptic @ to_earth[2])
+        moon_normal = normalize(np.cross(moon.km, moon_velocity.km_per_s))  # tilted about 5 degrees to Earth's orbit
+        return SceneState(positions, normals, earth_axes, normalize(moon.km), normalize(observer), moon_normal=moon_normal)
 
     def track_days(self, when, days):
         """Model positions of every planet at each of the given day offsets: {key: (len(days), 3)}."""
@@ -155,6 +157,56 @@ class Sky:
             return f"SETS {self.clock(sets, military)}" if sets is not None else "UP ALL DAY"
         rise = self.next_event(almanac.find_risings, target, t)
         return f"RISES {self.clock(rise, military)}" if rise is not None else "BELOW HORIZON"
+
+    def lunar(self, when, military):
+        """The Moon's phase now, the cards shown under its name in the tellurion, and each new (0) and full (2)
+        moon in the month ahead as (kind, time, the Moon's apparent size over the Sun's)."""
+        t = self.ts.from_datetime(when)
+        phase = float(almanac.moon_phase(self.eph, t).degrees)
+        seen = self.earth.at(t).observe(self.moon).apparent()
+        times, kinds = almanac.find_discrete(t, t + 31, almanac.moon_phases(self.eph))
+        syzygies = []
+        for at, kind in zip(times, kinds):
+            if kind in (0, 2):
+                # As seen from the eclipse's path, about an Earth radius nearer the Moon than Earth's center is
+                ratio = MOON_KM / ((self.moon - self.earth).at(at).distance().km - EARTH_KM) * (self.sun - self.earth).at(at).distance().km / SUN_KM
+                syzygies.append((int(kind), at.utc_datetime(), float(ratio)))
+        cards = [f"{seen.fraction_illuminated(self.sun):.0%} LIT"]
+        for kind, label in ((2, "FULL"), (0, "NEW")):
+            upcoming = times[kinds == kind]
+            if len(upcoming):
+                cards.append(f"{label} {upcoming[0].astimezone(self.zone).strftime('%b %-d').upper()}")
+        cards.append(f"AGE {days_text(phase / 360 * SYNODIC_MONTH)}")
+        cards.append(self.moon_sky(t, military))
+        cards.append(f"{round(seen.distance().km / 1.609344, -2):,.0f} MI")
+        return phase, cards, syzygies
+
+    def moon_sky(self, t, military):
+        """Where to find the Moon from the sign, in at most 13 characters."""
+        local = self.observer.at(t)
+        altitude, azimuth, _ = local.observe(self.moon).apparent().altaz()
+        if altitude.degrees > 0:
+            return f"UP NOW {utilities.direction_lookup(azimuth.degrees)} {altitude.degrees:.0f}\N{DEGREE SIGN}"
+        rise = self.next_event(almanac.find_risings, self.moon, t)
+        return f"RISE {self.clock(rise, military)}" if rise is not None else "BELOW HORIZON"
+
+
+SYNODIC_MONTH = 29.530589  # days from new moon to new moon
+MOON_KM, EARTH_KM, SUN_KM = 1737.4, 6371.0, 695700.0  # mean radii
+PRINCIPAL_PHASES = ((0, ("NEW", "MOON")), (90, ("FIRST", "QUARTER")), (180, ("FULL", "MOON")), (270, ("LAST", "QUARTER")))
+
+
+def phase_words(degrees):
+    """The phase's name as two lines. A principal phase keeps its name for about 16 hours either side."""
+    for angle, words in PRINCIPAL_PHASES:
+        if abs((degrees - angle + 180) % 360 - 180) < 8:
+            return words
+    return (("WAXING", "CRESCENT"), ("WAXING", "GIBBOUS"), ("WANING", "GIBBOUS"), ("WANING", "CRESCENT"))[int(degrees % 360 // 90)]
+
+
+def days_text(days):
+    count = round(days)
+    return f"{count} DAY" if count == 1 else f"{count} DAYS"
 
 
 def fit_au(au):
@@ -256,6 +308,54 @@ def best_view(key, state):
     return v[np.argmin(score)]
 
 
+# --- Tellurion cameras ----------------------------------------------------------------------------------
+
+LUNAR = "sun-earth-moon"
+TELLURION_COLUMN = 106.5  # Earth's column from above: the Sun's limb fills the left edge, the text the middle
+TOPDOWN_HEIGHT, TOPDOWN_FOCAL = 6.0, 360.0  # high and long: nearly flat, about 60 pixels per model unit
+SHOT_FOCAL = 70.0  # wide, so the Sun and the body hiding it both fit the frame
+# Distances behind Earth and the Moon at which each just covers the Sun, as in a total eclipse
+ECLIPSE_DISTANCE, MOON_ECLIPSE_DISTANCE = 0.55, 0.21
+ZENITH = np.array((0.0, 0.0, 1.0))
+
+
+def flat(vector):
+    return normalize(np.array((vector[0], vector[1], 0.0)))
+
+
+def topdown_camera(state, seconds=0.0):
+    """The tellurion from above Earth's north pole, turned so sunlight always runs left to right across the
+    panel and Earth travels up it. Slow sway and tilt keep the shadows and stars alive."""
+    earth = state.positions["earth"]
+    away = turn(flat(earth), math.radians(2.5) * math.sin(math.tau * seconds / 61))
+    ahead = np.cross(ZENITH, away)
+    tilt = math.radians(16 + 3 * math.sin(math.tau * seconds / 47))
+    eye = earth + (ZENITH * math.cos(tilt) - ahead * math.sin(tilt)) * TOPDOWN_HEIGHT
+    return Camera(eye, earth, TOPDOWN_FOCAL, TELLURION_COLUMN, ahead)
+
+
+def sunrise_cameras(state, moon):
+    """Behind Earth, just far enough that its disk covers the Sun's: a ring of fire, then the Sun breaks out past
+    the limb as the camera slides aside."""
+    earth = state.positions["earth"]
+    away = flat(earth)
+    side = np.cross(ZENITH, away)
+    behind = earth + away * ECLIPSE_DISTANCE
+    start = Camera(behind - ZENITH * 0.003, earth, SHOT_FOCAL, CENTER_X, ZENITH)
+    end = Camera(behind + side * 0.055 + ZENITH * 0.03, earth, SHOT_FOCAL, CENTER_X, ZENITH)
+    return start, end
+
+
+def diamond_cameras(state, moon):
+    """Just beyond the Moon, where it covers the Sun: a total eclipse, then a diamond ring as the Sun breaks free."""
+    away = flat(moon)
+    side = np.cross(ZENITH, away)
+    behind = moon + away * MOON_ECLIPSE_DISTANCE
+    start = Camera(behind - ZENITH * 0.002, moon, SHOT_FOCAL, CENTER_X, ZENITH)
+    end = Camera(behind + side * 0.02 + ZENITH * 0.012, moon, SHOT_FOCAL, CENTER_X, ZENITH)
+    return start, end
+
+
 def fly(a, b, u):
     """The camera between two framings. It arcs out and up to a lookout where both bodies share the frame,
     widening the lens on the way, then pushes in on the next one."""
@@ -277,7 +377,16 @@ def fly(a, b, u):
     swing = math.sin(math.pi * s) ** 2
     focal = math.exp(math.log(a.focal) + (math.log(b.focal) - math.log(a.focal)) * s) * (1 - 0.42 * swing * min(1.0, span))
     center_x = a.center_x + (b.center_x - a.center_x) * s
-    return Camera(eye, target, focal, center_x + (CENTER_X - center_x) * swing)
+    return Camera(eye, target, focal, center_x + (CENTER_X - center_x) * swing, blend_up(a, b, s))
+
+
+def blend_up(a, b, s):
+    """Roll smoothly from one camera's up direction to the other's; None while both keep ecliptic north up."""
+    if a.up is None and b.up is None:
+        return None
+    up_a = ZENITH if a.up is None else a.up
+    up_b = ZENITH if b.up is None else b.up
+    return normalize(up_a + (up_b - up_a) * s)
 
 
 # --- Tour -----------------------------------------------------------------------------------------------
@@ -305,6 +414,12 @@ class Moment:
     origin: str | None = None  # stop a flight is leaving
     days: float = 0.0  # crank offset of the orrery from today
     positions: dict | None = None  # orrery positions while the crank turns
+    spotlight: float = 0.0  # 1 in the tellurion, which shows only the Sun, Earth and Moon
+    segment: str = ""  # the tellurion's current shot: intro, view, dive, shot or rise
+    letterbox: float = 0.0  # how far the cinema bars have closed in, 0-1
+    sweep: float = 0.0  # degrees the time-lapse has carried the Moon around Earth
+    part: int = 0  # index into TELLURION
+    part_length: float = 0.0  # seconds the current part of the tellurion loop lasts
 
 
 def hold_seconds(stop, cards):
@@ -331,6 +446,7 @@ class Tour:
         self.origin = origin  # camera the first flight leaves from; None starts in place
         self.origin_stop = origin_stop
         self.unwind = None  # (tour, days) whose crank was turned when the camera was sent away
+        self.origin_spotlight = 0.0  # set when leaving the tellurion, whose spotlight fades out on the way
         self.card_cache = {}
         self.views = {}
         order = ITINERARY[ITINERARY.index(first) :]
@@ -351,6 +467,9 @@ class Tour:
     @property
     def duration(self):
         return self.legs[-1].end
+
+    def render(self, moment, elapsed, previous, zone):
+        return render_moment(self, moment, elapsed, previous, zone)
 
     def flight_seconds(self, a, b):
         if a is None or ORRERY in (a, b):
@@ -395,6 +514,8 @@ class Tour:
                 origin, origin_stop = self.framing(before.stop, before.hold), before.stop
             u = local / leg.flight
             moment = Moment(fly(origin, self.framing(leg.stop, 0.0), u), leg.stop, leg, True, u, origin_stop)
+            if index == 0:
+                moment.spotlight = self.origin_spotlight * (1 - ease(1.4 * u))
             if index == 0 and self.unwind is not None:
                 # Turn the crank back to today early in the flight, instead of snapping the planets home
                 crank_tour, days = self.unwind
@@ -426,6 +547,237 @@ class Tour:
             p = track[i] * (1 - w) + track[i + 1] * w
             out[key] = p / np.linalg.norm(p) * np.linalg.norm(track[i])
         return out
+
+
+# --- Tellurion ------------------------------------------------------------------------------------------
+
+# One loop: the view from above, a swoop down to watch the Sun break past Earth or the Moon, and back up for
+# a longer view in which the Moon's month plays out as a time-lapse
+TELLURION = (("view", 26.0), ("dive", 4.0), ("shot", 10.0), ("rise", 4.5), ("view", 24.0))
+TELLURION_LOOP = sum(seconds for _, seconds in TELLURION)
+TELLURION_INTRO = 5.0
+# Into the second view the Moon runs once around Earth: SWEEP_SECONDS for the month, easing in and out over
+# SWEEP_RAMP, plus the ECLIPSE_DWELL seconds for each eclipse on the way. Most of that is an even crawl across
+# the shadow, a flat-topped bump ECLIPSE_WIDTH degrees either side of the greatest point, so each phase gets
+# time in proportion to its real length; the rest brakes into it and speeds away, over a broad shoulder.
+SWEEP_START, SWEEP_SECONDS, SWEEP_RAMP = 3.0, 9.0, 1.5
+ECLIPSE_DWELL, ECLIPSE_WIDTH = (2.6, 0.6), (1.0, 4.0)  # (crawl, shoulder)
+LUNAR_CARD_SECONDS = 4.4
+FACTS_SECONDS = 600  # how often the phase and cards are worked out again
+
+
+SIDEREAL_MONTH, YEAR = 27.321662, 365.25636  # days
+
+
+def swept_moon(state, sweep):
+    """The Moon's direction from Earth once the time-lapse has carried its phase on by sweep degrees (or a row
+    per angle in an array of them).
+
+    The Moon advances at its sidereal rate in its real, tilted orbit, and the view turns back with the Sun,
+    so its latitude at each phase, and so every eclipse, comes out where the real orbit puts it.
+    """
+    days = np.asarray(sweep, dtype=float) / 360 * SYNODIC_MONTH
+    normal = state.moon_normal if state.moon_normal is not None else ZENITH
+    moon = rotate(state.moon_direction, normal, math.tau * days / SIDEREAL_MONTH)
+    return rotate(moon, ZENITH, -math.tau * days / YEAR)
+
+
+def sweep_eclipses(state):
+    """Sweep angles at which the Moon's real orbit carries it through an eclipse in the coming month, each at
+    the eclipse's greatest point."""
+    angles = np.arange(0.25, 360.0, 0.25)
+    moons = swept_moon(state, angles)
+    earth = state.positions["earth"]
+    depth = np.maximum(lunar_eclipse(moons, earth)[1], solar_eclipse(moons, earth))
+    inside = np.flatnonzero(depth > 0.05)
+    runs = np.split(inside, np.flatnonzero(np.diff(inside) > 1) + 1) if len(inside) else []
+    return tuple(round(float(angles[run] @ depth[run] / depth[run].sum()), 2) for run in runs)
+
+
+def cruise(seconds, length, ramp):
+    """Share of a move done after seconds of length, at a steady pace between a smooth start and stop."""
+    if seconds <= ramp:
+        x = max(seconds, 0.0) / ramp
+        covered = ramp * (x**3 - x**4 / 2)
+    elif seconds < length - ramp:
+        covered = seconds - ramp / 2
+    else:
+        x = max(length - seconds, 0.0) / ramp
+        covered = length - ramp - ramp * (x**3 - x**4 / 2)
+    return covered / (length - ramp)
+
+
+@cache
+def sweep_table(eclipses):
+    """Each sweep angle, and the share of the time-lapse spent reaching it: around an eclipse the time stretches."""
+    angles = np.linspace(0.0, 360.0, 2881)
+    weight = np.ones_like(angles)
+    per_second = 360 / (SWEEP_SECONDS - SWEEP_RAMP)
+    (crawl, brake), (core, shoulder) = ECLIPSE_DWELL, ECLIPSE_WIDTH
+    for eclipse in eclipses:
+        x = angles - eclipse
+        weight += per_second * crawl / (core * math.pi / math.sqrt(2)) / (1 + (x / core) ** 4)
+        weight += per_second * brake / (shoulder * math.pi) / (1 + (x / shoulder) ** 2)
+    share = np.concatenate(([0.0], np.cumsum(weight[1:] + weight[:-1])))
+    return angles, share / share[-1]
+
+
+def sweep_length(eclipses):
+    return SWEEP_SECONDS + sum(ECLIPSE_DWELL) * len(eclipses)
+
+
+def sweep_angle(seconds, eclipses):
+    """Degrees the time-lapse has carried the Moon, seconds into its window."""
+    share = cruise(seconds, sweep_length(eclipses), SWEEP_RAMP)
+    if not eclipses:
+        return 360 * share
+    angles, shares = sweep_table(eclipses)
+    return float(np.interp(share, shares, angles))
+
+
+def slerp(a, b, s):
+    angle = math.acos(max(-1.0, min(1.0, float(a @ b))))
+    if angle < 1e-4:
+        return a
+    return (math.sin((1 - s) * angle) * a + math.sin(s * angle) * b) / math.sin(angle)
+
+
+def swoop(a, b, u, pivot):
+    """Swing the camera around a body instead of through it: heading and distance from the pivot are eased
+    separately, so a dive turns down first and closes in after."""
+    s = ease(u)
+    da, db = a.eye - pivot, b.eye - pivot
+    ra, rb = np.linalg.norm(da), np.linalg.norm(db)
+    heading = slerp(da / ra, db / rb, ease(min(1.0, 1.3 * u)))
+    eye = pivot + heading * math.exp(math.log(ra) + (math.log(rb) - math.log(ra)) * s)
+    focal = math.exp(math.log(a.focal) + (math.log(b.focal) - math.log(a.focal)) * s)
+    return Camera(eye, a.target + (b.target - a.target) * s, focal, a.center_x + (b.center_x - a.center_x) * s, blend_up(a, b, s))
+
+
+def glide(a, b, u):
+    """A slow, straight dolly between two framings."""
+    s = ease(u)
+    return Camera(a.eye + (b.eye - a.eye) * s, a.target + (b.target - a.target) * s, a.focal + (b.focal - a.focal) * s, a.center_x + (b.center_x - a.center_x) * s, blend_up(a, b, s))
+
+
+class LunarProgram:
+    """Space mode's Sun-Earth-Moon view: a tellurion, the orrery made to show the Moon's phases, filmed mostly
+    from above so the three bodies and the Moon's place in its orbit read at a glance, now and then swooping down
+    to watch the Sun break past Earth or the Moon. It runs until the web UI asks for something else."""
+
+    def __init__(self, sky, when, military, origin=None, origin_stop=None, origin_spotlight=0.0):
+        self.sky = sky
+        self.when = when
+        self.military = military
+        self.state = replace(sky.scene(when), spotlight=1.0)
+        self.phase, self.lunar_cards, self.syzygies = sky.lunar(when, military)
+        self.eclipses = sweep_eclipses(self.state)
+        self.facts_at = time.monotonic()
+        self.origin, self.origin_stop, self.origin_spotlight = origin, origin_stop, origin_spotlight
+        self.intro = TELLURION_INTRO if origin is not None else 0.0
+        self.unwind = None
+        self.crank = None
+        self.shots = {}
+        self.leg = Leg(LUNAR, 0.0, self.intro, math.inf)
+        self.duration = math.inf
+
+    @property
+    def crank_source(self):
+        return self.unwind[0] if self.unwind is not None else None
+
+    @property
+    def sweep_end(self):
+        """Seconds into the second view at which the time-lapse has brought the Moon back to today."""
+        return SWEEP_START + sweep_length(self.eclipses)
+
+    def moon(self):
+        return self.state.positions["earth"] + self.state.moon_direction * SPOT_MOON_DISTANCE
+
+    def safe(self, camera):
+        earth = self.state.positions["earth"]
+        return np.linalg.norm(camera.eye - earth) > SPOT_EARTH_RADIUS * 1.4 and np.linalg.norm(camera.eye - self.moon()) > SPOT_MOON_RADIUS * 1.6
+
+    def shot(self, loop):
+        """The swoop for one loop: the two shots take turns, unless the Moon's place makes one unsafe."""
+        if loop not in self.shots:
+            self.shots.clear()
+            order = (sunrise_cameras, diamond_cameras) if loop % 2 == 0 else (diamond_cameras, sunrise_cameras)
+            for make in order:
+                start, end = make(self.state, self.moon())
+                if self.safe(start) and self.safe(end):
+                    break
+            pivot = self.state.positions["earth"] if make is sunrise_cameras else self.moon()
+            self.shots[loop] = (start, end, pivot)
+        return self.shots[loop]
+
+    def at(self, seconds):
+        if seconds < self.intro:
+            u = seconds / self.intro
+            moment = Moment(fly(self.origin, topdown_camera(self.state, self.intro), u), LUNAR, self.leg, True, u, self.origin_stop)
+            moment.spotlight = self.origin_spotlight + (1 - self.origin_spotlight) * ease(u)
+            moment.segment = "intro"
+            if self.unwind is not None:
+                crank_tour, days = self.unwind
+                moment.days = days * (1 - ease(1.6 * u))
+                moment.positions = crank_tour.crank_positions(moment.days)
+            return moment
+        loop, local = divmod(seconds - self.intro, TELLURION_LOOP)
+        loop = int(loop)
+        start = 0.0
+        for index, (segment, length) in enumerate(TELLURION):
+            if local < start + length or index == len(TELLURION) - 1:
+                break
+            start += length
+        u = min(1.0, (local - start) / length)
+        shot_start, shot_end, pivot = self.shot(loop)
+        letterbox, sweep = 0.0, 0.0
+        if segment == "view":
+            camera = topdown_camera(self.state, seconds)
+            if index == len(TELLURION) - 1 and SWEEP_START <= local - start < self.sweep_end:
+                sweep = sweep_angle(local - start - SWEEP_START, self.eclipses)
+        elif segment == "dive":
+            camera = swoop(topdown_camera(self.state, seconds - (local - start)), shot_start, u, pivot)
+            letterbox = ease(u)
+        elif segment == "shot":
+            camera = glide(shot_start, shot_end, u)
+            letterbox = 1.0
+        else:
+            camera = swoop(shot_end, topdown_camera(self.state, seconds - (local - start) + length), u, pivot)
+            letterbox = 1 - ease(u)
+        return Moment(camera, LUNAR, self.leg, False, local - start, spotlight=1.0, segment=segment, letterbox=letterbox, sweep=sweep, part=index, part_length=length)
+
+    def prefetch(self, moment):
+        """Work the phase and cards out again now and then, during the first view from above, so the time-lapse
+        in the second never changes course halfway round."""
+        if moment.segment == "view" and moment.part == 0 and moment.progress > 1.0 and time.monotonic() - self.facts_at > FACTS_SECONDS:
+            self.when = psclock.now(UTC)
+            self.state = replace(self.sky.scene(self.when), spotlight=1.0)
+            self.phase, self.lunar_cards, self.syzygies = self.sky.lunar(self.when, self.military)
+            self.eclipses = sweep_eclipses(self.state)
+            self.facts_at = time.monotonic()
+            self.shots.clear()
+
+    def render(self, moment, elapsed, previous, zone):
+        state = replace(self.state, spotlight=moment.spotlight, arms=0.0, focus={"earth": 1.0})
+        if moment.positions is not None:
+            state = replace(state, positions={"sun": state.positions["sun"], **moment.positions})
+        if moment.sweep:
+            state = replace(state, moon_direction=swept_moon(state, moment.sweep))
+        frame = render(state, moment.camera, elapsed, previous)
+        layer = TextLayer()
+        if moment.segment == "view":
+            draw_tellurion_text(layer, frame, self, moment, state)
+        letterbox(frame, moment.letterbox)
+        frame = layer.composite(frame)
+        return Image.fromarray(np.clip(frame, 0, 255).astype(np.uint8))
+
+
+def rotate(vector, axis, angle):
+    """Rodrigues' rotation of a vector about a unit axis. An array of angles gives a row per angle, and rows of
+    vectors each turn by their own angle."""
+    angle = np.asarray(angle, dtype=float)[..., None]
+    c, s = np.cos(angle), np.sin(angle)
+    return vector * c + np.cross(axis, vector) * s + axis * (vector @ axis)[..., None] * (1 - c)
 
 
 # --- Text -----------------------------------------------------------------------------------------------
@@ -499,6 +851,17 @@ class TextLayer:
                     tone = tuple(min(255, c * 1.25) for c in color)
             self.stamp(masks[shown], x + i * advance, baseline - base, tone, a)
 
+    def paint(self, rgb, alpha, x, y):
+        """An RGB patch with its own coverage, such as the Moon icon."""
+        h, w = alpha.shape
+        x0, y0, x1, y1 = max(0, x), max(0, y), min(WIDTH, x + w), min(HEIGHT, y + h)
+        if x0 >= x1 or y0 >= y1:
+            return
+        a = alpha[y0 - y : y1 - y, x0 - x : x1 - x]
+        region = self.alpha[y0:y1, x0:x1]
+        np.maximum(region, a, out=region)
+        self.rgb[y0:y1, x0:x1] = np.where(a[..., None] > 0, rgb[y0 - y : y1 - y, x0 - x : x1 - x] * a[..., None], self.rgb[y0:y1, x0:x1])
+
     def emblem(self, key, x, y, color, alpha):
         rows = EMBLEMS[key]
         self.stamp(np.array([[c == "#" for c in row] for row in rows]), x, y, color, alpha)
@@ -529,6 +892,190 @@ def gear_mask(radius, teeth, angle, ss=4):
     return solid.reshape(size, ss, size, ss).mean(axis=(1, 3))
 
 
+ICON_SIZE, ICON_SUPERSAMPLE = 15, 4
+MOON_TINT = np.array((222, 226, 240), np.float32)
+COPPER = np.array((255, 92, 40), np.float32)  # the Moon in Earth's umbra, lit by every sunrise and sunset on Earth
+SUNLIGHT = np.array((255, 226, 160), np.float32)
+CORONA = np.array((236, 232, 222), np.float32)
+DIAMOND = np.array((255, 250, 238), np.float32)
+SUN_ICON_RADIUS = 0.64  # the eclipsed Sun's radius in the icon, leaving room around it for the corona
+MOON_SUN_RATIO = 1.03  # the Moon's apparent size over the Sun's, when no new moon is close enough to say
+LUNAR_PALE = (214, 222, 240)
+TELLURION_TEXT = (24, 92)  # columns between the Sun's limb and the Moon's orbit
+
+
+@cache
+def icon_grid():
+    """Supersampled disk coordinates for the Moon icon (y up) and which samples fall on the disk."""
+    n = ICON_SIZE * ICON_SUPERSAMPLE
+    g = (np.arange(n) + 0.5) / n * 2 - 1
+    x, y = np.meshgrid(g * ICON_SIZE / (ICON_SIZE - 1.2), -g * ICON_SIZE / (ICON_SIZE - 1.2))
+    inside = x * x + y * y < 1
+    return x, y, np.sqrt(np.clip(1 - x * x - y * y, 0, 1)), inside
+
+
+def moon_icon(state):
+    """The Moon as it looks from the sign right now: the real near side, turned as it stands in the local sky
+    (zenith up), lit by the true Sun direction, with earthshine filling in the dark part. In an eclipse, Earth's
+    shadow crosses it as it really does: the penumbra dims it, and the umbra's curved edge creeps over it,
+    copper red and darkest toward the shadow's center.
+
+    Returns (rgb, alpha) for an ICON_SIZE-pixel square.
+    """
+    m = state.moon_direction
+    sun = normalize(-state.positions["earth"])
+    right, up = sky_axes(state, m)
+    light = np.array((sun @ right, sun @ up, -(sun @ m)))
+    turn_by = math.atan2(-(MOON_POLE @ right), MOON_POLE @ up)
+    x, y, z, inside = icon_grid()
+    u = x * math.cos(turn_by) + y * math.sin(turn_by)
+    v = -x * math.sin(turn_by) + y * math.cos(turn_by)
+    photo = sb.moon_photo()
+    if photo is None:
+        albedo = np.full(x.shape, 0.5)
+    else:
+        size = photo.shape[0] - 1
+        albedo = 0.12 + 1.05 * photo[np.clip(((1 - v) / 2 * size).astype(int), 0, size), np.clip(((u + 1) / 2 * size).astype(int), 0, size)]
+    mu0 = x * light[0] + y * light[1] + z * light[2]
+    earthshine = 0.07 * (1 + float(sun @ m)) / 2
+    level = albedo * (smoothstep(-0.06, 0.16, mu0) * (0.3 + 0.7 * np.clip(mu0, 0, 1) ** 0.6) + earthshine)
+    axis = -sun - m  # where Earth's shadow points, from the Moon's center
+    gap = np.hypot(x - float(axis @ right) / MOON_DISK, y - float(axis @ up) / MOON_DISK) * MOON_DISK
+    umbra = smoothstep(UMBRA + 0.0005, UMBRA - 0.0005, gap)
+    penumbra = smoothstep(PENUMBRA, UMBRA, gap) ** 1.5
+    blood = level * (0.26 + 0.34 * smoothstep(0.5 * UMBRA, UMBRA, gap))
+    color = (level * (1 - 0.7 * penumbra) * (1 - umbra))[..., None] * MOON_TINT + (blood * umbra)[..., None] * COPPER
+    return bin_icon(color * inside[..., None], inside.astype(np.float32))
+
+
+def eclipsed_sun_icon(state, ratio):
+    """The Sun as the Moon crosses it in a solar eclipse, centered in the icon: a bite that grows to a ring of
+    fire when the Moon looks smaller than the Sun, or else to the corona, with a diamond ring either side.
+
+    The bite reaches its deepest only for eclipses whose umbra (or antumbra) touches Earth somewhere.
+    """
+    m = state.moon_direction
+    sun = normalize(-state.positions["earth"])
+    right, up = sky_axes(state, m)
+    x, y, _, _ = icon_grid()
+    sx, sy = x / SUN_ICON_RADIUS, y / SUN_ICON_RADIUS
+    r = np.hypot(sx, sy)
+    annular = ratio < 1
+    if annular:
+        ratio = min(ratio, 0.84)  # a true-size ring of fire would be under a pixel wide
+    separation = math.acos(max(-1.0, min(1.0, float(m @ sun))))
+    reach = 2.1 * min(1.0, max(0.0, (separation - CENTRAL_LIMIT) / (SOLAR_LIMIT - CENTRAL_LIMIT)))
+    dx, dy = float((m - sun) @ right), float((m - sun) @ up)
+    length = math.hypot(dx, dy)
+    dx, dy = (dx / length, dy / length) if length > 1e-9 else (1.0, 0.0)
+    moon = np.hypot(sx - dx * reach, sy - dy * reach) < ratio
+    disk = r < 1
+    photosphere = (disk & ~moon) * (0.6 + 0.4 * np.sqrt(np.clip(1 - r * r, 0, 1)))
+    covered = float(disk_overlap(ratio, 1.0, reach)) / math.pi
+    totality = 0.0 if annular else float(smoothstep(0.93, 0.999, covered))
+    theta = np.arctan2(sy, sx)
+    rays = (0.5 + 0.5 * np.cos(7 * theta + 1.3) * np.cos(3 * theta - 0.4)) ** 2
+    streamers = (0.5 + 0.5 * np.cos(2 * theta - 0.6)) ** 3
+    out = np.maximum(r - 1, 0)
+    edge = smoothstep(1.08, 0.78, np.hypot(x, y))  # glow fades out before the icon's square edge
+    corona = (0.95 * np.exp(-out / 0.22) + 0.5 * np.exp(-out / 0.45) * rays + 0.4 * np.exp(-out / 0.9) * streamers) * (~disk & ~moon) * edge * totality
+    fire = 0.45 * np.exp(-out / 0.25) * ~disk * edge * (float(smoothstep(0.55, 0.7, covered)) if annular else 0.0)
+    flash = 0.0 if annular else float(smoothstep(0.8, 0.96, covered)) * (1 - totality)
+    bead = np.exp(-((sx + dx) ** 2 + (sy + dy) ** 2) / 0.09) * flash
+    color = (photosphere + fire)[..., None] * SUNLIGHT + corona[..., None] * CORONA + bead[..., None] * DIAMOND
+    alpha = np.clip(disk + moon * totality + corona + fire + bead, 0, 1)
+    return bin_icon(color, alpha)
+
+
+def sky_axes(state, m):
+    """Right and up on the sky around a direction, with up toward the sign's zenith."""
+    zenith = state.observer if state.observer is not None else ZENITH
+    up = zenith - (zenith @ m) * m
+    up = normalize(up if np.linalg.norm(up) > 1e-6 else MOON_POLE - (MOON_POLE @ m) * m)
+    return np.cross(m, up), up
+
+
+def bin_icon(color, alpha):
+    """Average a supersampled icon (color premultiplied by alpha) down to (rgb, alpha) at ICON_SIZE pixels."""
+    k = ICON_SUPERSAMPLE
+    coverage = alpha.reshape(ICON_SIZE, k, ICON_SIZE, k).mean(axis=(1, 3))
+    rgb = color.reshape(ICON_SIZE, k, ICON_SIZE, k, 3).mean(axis=(1, 3)) / np.maximum(coverage, 1e-6)[..., None]
+    return rgb, coverage.astype(np.float32)
+
+
+def letterbox(frame, amount):
+    """Cinema bars closing in from the top and bottom edges."""
+    if amount <= 0:
+        return
+    depth = 2.0 * amount
+    rows = int(depth)
+    if rows:
+        frame[:rows] = 0
+        frame[HEIGHT - rows :] = 0
+    if depth - rows > 0:
+        frame[rows] *= 1 - (depth - rows)
+        frame[HEIGHT - 1 - rows] *= 1 - (depth - rows)
+
+
+def draw_tellurion_text(layer, frame, program, moment, state):
+    """Beside the tellurion: the Moon as it looks tonight, its phase's name and a card underneath."""
+    local = moment.progress
+    alpha = min(1.0, local / 0.6) * card_alpha(local, moment.part_length, 0.5)
+    if alpha <= 0:
+        return
+    left, right = TELLURION_TEXT
+    columns = np.arange(WIDTH)
+    zone = smoothstep(left - 5, left + 1, columns) * smoothstep(right + 4, right - 2, columns)
+    frame *= 1 - 0.5 * alpha * zone[None, :, None]
+    phase = (program.phase + moment.sweep) % 360
+    days = moment.sweep / 360 * SYNODIC_MONTH
+    umbral, penumbral = lunar_eclipse(state.moon_direction, state.positions["earth"])
+    solar = solar_eclipse(state.moon_direction, state.positions["earth"])
+    syzygy = None
+    if umbral > 0.01 or penumbral > 0.05:
+        words = ("LUNAR", "ECLIPSE") if umbral > 0.01 else ("PENUMBRAL", "ECLIPSE")
+        syzygy = nearest_syzygy(program, 2, days)
+    elif solar > 0.05:
+        words = ("SOLAR", "ECLIPSE")
+        syzygy = nearest_syzygy(program, 0, days)
+    else:
+        words = phase_words(phase)
+    if words[0] == "SOLAR":
+        rgb, coverage = eclipsed_sun_icon(state, syzygy[2] if syzygy is not None else MOON_SUN_RATIO)
+    else:
+        rgb, coverage = moon_icon(state)
+    layer.paint(rgb, coverage * alpha, left, 4)
+    last = moment.part == len(TELLURION) - 1
+    sweeping = moment.sweep > 0 or (last and SWEEP_START <= local < program.sweep_end + 0.4)
+    reveal = None if sweeping else local - 0.1
+    layer.text(FONT_LINE, left + 18, 10, words[0], LUNAR_PALE, alpha, reveal=reveal, seed=3)
+    layer.text(FONT_LINE, left + 18, 19, words[1], LUNAR_PALE, alpha, reveal=None if reveal is None else reveal - 0.1, seed=5)
+    if sweeping:
+        if syzygy is not None:
+            line = syzygy[1].astimezone(program.sky.zone).strftime("%b %-d").upper()
+        else:
+            line = f"+{days_text(days)}" if days >= 0.5 else "TODAY"
+        layer.text(FONT_LINE, left + 1, 30, line, BRASS, alpha)
+        return
+    start = program.sweep_end + 0.4 if last else 0.7
+    if local < start:
+        return
+    k = int((local - start) // LUNAR_CARD_SECONDS)
+    cards = program.lunar_cards
+    card = cards[(k + moment.part * 3) % len(cards)]
+    within = local - start - k * LUNAR_CARD_SECONDS
+    a = alpha * card_alpha(within, LUNAR_CARD_SECONDS - 0.15)
+    layer.text(FONT_LINE, left + 1, 30, card, BRASS, a, reveal=within, seed=k + 11)
+
+
+def nearest_syzygy(program, kind, days):
+    """The real new (0) or full (2) moon, as (kind, time, Moon-to-Sun size ratio), nearest the time-lapse's
+    moment. The sweep runs the Moon at its mean pace, so its own day count can be a day out at an eclipse."""
+    target = program.when + timedelta(days=days)
+    near = [syzygy for syzygy in program.syzygies if syzygy[0] == kind and abs((syzygy[1] - target).total_seconds()) < 3 * 86400]
+    return near[0] if near else None
+
+
 def card_alpha(seconds, length, fade=0.3):
     return min(1.0, max(0.0, (length - seconds) / fade))
 
@@ -543,7 +1090,7 @@ def draw_overlay(layer, tour, moment, zone):
         gear = gear_mask(4.0, 8, spin)
         layer.stamp(gear, 1, 1, BRASS, alpha)
         layer.text(FONT_LINE, 13, 8, local.strftime("%b %d %Y").upper(), PALE if moment.days == 0 else BRASS, alpha)
-        caption = "TODAY" if moment.days == 0 else f"+{moment.days:.0f} DAYS"
+        caption = "TODAY" if moment.days == 0 else f"+{days_text(moment.days)}"
         layer.text(FONT_SMALL, 13, 15, caption, DIM_BRASS, alpha)
         return
     stop = moment.stop
@@ -598,7 +1145,7 @@ def rig(moment):
 
 def render_moment(tour, moment, elapsed, previous=None, zone=UTC):
     arms, focus = rig(moment)
-    state = replace(tour.state, arms=arms, focus=focus)
+    state = replace(tour.state, arms=arms, focus=focus, spotlight=moment.spotlight)
     if moment.positions is not None:
         state = replace(state, positions={"sun": state.positions["sun"], **moment.positions}, days=moment.days)
     frame = render(state, moment.camera, elapsed, previous)
@@ -615,12 +1162,32 @@ def notice(sign, message):
     sign.canvas = sign.matrix.SwapOnVSync(sign.canvas)
 
 
+STOP_KEYS = (*ITINERARY, LUNAR)  # what the web UI can ask for, by index in shared_space_stop
+
+
 def take_request():
     stop = shared_config.shared_space_stop.value
     if stop < 0:
         return None
     shared_config.shared_space_stop.value = -1
-    return ITINERARY[stop] if stop < len(ITINERARY) else None
+    return STOP_KEYS[stop] if stop < len(STOP_KEYS) else None
+
+
+def next_program(sky, request, program, seconds, military, visit):
+    """What a request, or the end of a tour, leads to: the camera flies on from wherever it is."""
+    here = program.at(min(seconds, program.duration))
+    crank = program.crank_source
+    now = psclock.now(UTC)
+    if request == LUNAR:
+        upcoming = LunarProgram(sky, now, military, here.camera, here.stop, here.spotlight)
+    elif request is not None:
+        upcoming = Tour(sky, now, military, visit, request, here.camera, here.stop)
+        upcoming.origin_spotlight = here.spotlight
+    else:
+        upcoming = Tour(sky, now, military, visit)
+    if request is not None and here.days > 0 and crank is not None:
+        upcoming.unwind = (crank, here.days)
+    return upcoming
 
 
 @planesign_mode_handler(DisplayMode.SPACE)
@@ -638,29 +1205,33 @@ def space(sign):
         return
     try:
         for key in sb.TEXTURES:
-            sb.texture(key)
+            for width in (32, 64, 128, 256):
+                sb.texture_level(key, width)  # every size now, rather than a stall the first time a body grows
         military = shared_config.CONF.get("MILITARY_TIME", "false").lower() == "true"
         visit = 0
-        first = take_request() or ORRERY
-        tour = Tour(sky, psclock.now(UTC), military, visit, first)
+        first = take_request()
+        if first is None:
+            first = LUNAR if shared_config.shared_space_view.value == 1 else ORRERY
+        shared_config.shared_space_view.value = int(first == LUNAR)
+        program = LunarProgram(sky, psclock.now(UTC), military) if first == LUNAR else Tour(sky, psclock.now(UTC), military, visit, first)
         start = deadline = time.monotonic()
         previous = None
         while shared_config.shared_mode.value == DisplayMode.SPACE.value:
             seconds = time.monotonic() - start
             request = take_request()
-            if request is not None or seconds >= tour.duration:
-                here = tour.at(min(seconds, tour.duration))
+            if request == LUNAR and isinstance(program, LunarProgram):
+                request = None  # already there
+            if request is not None or seconds >= program.duration:
                 visit += 1
-                crank = tour.crank_source
-                tour = Tour(sky, psclock.now(UTC), military, visit, request or ORRERY, here.camera if request else None, here.stop if request else None)
-                if request and here.days > 0 and crank is not None:
-                    tour.unwind = (crank, here.days)
+                program = next_program(sky, request, program, seconds, military, visit)
+                if request is not None:
+                    shared_config.shared_space_view.value = int(request == LUNAR)
                 start, seconds, previous = time.monotonic(), 0.0, None
-            moment = tour.at(seconds)
-            sign.canvas.SetImage(render_moment(tour, moment, seconds, previous, zone))
+            moment = program.at(seconds)
+            sign.canvas.SetImage(program.render(moment, seconds, previous, zone))
             sign.canvas = sign.matrix.SwapOnVSync(sign.canvas)
             previous = moment.camera
-            tour.prefetch(moment)
+            program.prefetch(moment)
             deadline = max(deadline + FRAME_SECONDS, time.monotonic())
             if sign.wait_loop(max(0.0, deadline - time.monotonic())):
                 return

@@ -26,7 +26,7 @@ PlaneSign is a Raspberry Pi 4-powered RGB LED matrix display that shows real-tim
 - **`planesign/datasources.py`** — Registry (`SOURCES`) of reference files in `datafiles/` that are downloaded on first use. Add new on-demand files there instead of writing per-mode download code. Do not use Skyfield's `Loader` to download: its `urlopen` has no timeout.
 - **`planesign/emulated_matrix/`** — The `--web` emulator: an RGBMatrix-compatible PIL canvas plus the WebSocket and frame-capture server.
 - **`planesign/outside.py`, `outside_scene.py`, `outside_lab.py`** — Outside mode and its lab (`/outside/lab`); see `.github/instructions/outside.instructions.md`.
-- **`planesign/space.py`, `space_scene.py`, `space_bodies.py`** — Space mode's solar system tour of an orrery; see `.github/instructions/space.instructions.md`.
+- **`planesign/space.py`, `space_scene.py`, `space_bodies.py`** — Space mode's solar system tour of an orrery and its Sun-Earth-Moon tellurion; see `.github/instructions/space.instructions.md`.
 - **`planesign/snow.py`** — Parses both legacy `__NEXT_DATA__` pages and current Next.js Flight streams. Hourly weather comes from the resort's weather page, not the daily summary on its snow-report page.
 - **`web/`** — Frontend served by nginx; talks to the Flask API through `/api/`.
 - **`ble/`** — Bluetooth Low Energy setup interface.

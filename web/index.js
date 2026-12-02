@@ -3502,6 +3502,8 @@ function set_mode(mode) {
     }
     if (mode !== 'SPACE') {
         document.getElementById('space_div').hidden = true;
+    } else {
+        show_space_view('orrery');  // the Space button starts the tour
     }
     if (mode !== 'SATELLITE') {
         document.getElementById('satellite_div').hidden = true;
@@ -3548,10 +3550,16 @@ function set_lightning_mode(mode) {
     sync_lightning_controls(mode);
 }
 
-// Sends Space mode's camera to one stop of its solar system tour; the sign switches to Space if needed.
+// Sends Space mode's camera to one stop of its solar system tour, or to the Sun-Earth-Moon view, which stays
+// until another stop is picked. The sign switches to Space if needed.
 function space_tour(stop) {
     set_current_mode_button('SPACE');
+    show_space_view(stop);
     call_endpoint("/space/tour/" + stop);
+}
+
+function show_space_view(view) {
+    document.getElementById('space_tellurion').setAttribute('aria-pressed', view === 'sun-earth-moon' ? 'true' : 'false');
 }
 
 function show_lightning_controls() {
@@ -3843,6 +3851,7 @@ function restore_mode_options() {
         check_radio("snowmode", options.snow_mode);
         document.getElementById("colormap").value = options.mandelbrot_color;
         document.getElementById("mandelbrot_slider").value = options.mandelbrot_colorscale;
+        show_space_view(options.space_view);
     });
 }
 

@@ -983,6 +983,10 @@ legend {
   margin: 0 10px 16px;
 }
 
+.space_stops + .space_stops {
+  margin-top: -8px;
+}
+
 .space_stop {
   min-height: 34px;
   padding: 4px 12px;
@@ -991,6 +995,11 @@ legend {
   color: #fff;
   background: #111;
   cursor: pointer;
+}
+
+.space_stop[aria-pressed="true"] {
+  color: #111;
+  background: #d6a658;
 }
 
 .pong_slider {

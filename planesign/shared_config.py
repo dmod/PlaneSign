@@ -34,6 +34,8 @@ shared_snow_mode = Value("i", 1)
 
 # Index into space.ITINERARY of a stop the web UI asked Space mode to fly to, or -1.
 shared_space_stop = Value("i", -1)
+# Which of Space mode's programs runs: 0 the solar system tour, 1 the Sun-Earth-Moon tellurion. Kept across restarts.
+shared_space_view = Value("i", 0)
 
 shared_outside_offset_minutes = Value("i", 0)
 shared_outside_time_update = Event()

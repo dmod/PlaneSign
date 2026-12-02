@@ -108,6 +108,8 @@ FIELDS = {
     "color_mode": shared_value(shared_config.shared_color_mode, int_from(0, MAX_COLOR_MODE)),
     "custom_message": Field(read_custom_message, text, set_custom_message),
     "countdown": Field(read_countdown, parse_countdown, set_countdown),
+    # Space mode's tour or its Sun-Earth-Moon tellurion, which stays until the user picks another stop.
+    "space_view": shared_value(shared_config.shared_space_view, int_from(0, 1)),
 }
 
 

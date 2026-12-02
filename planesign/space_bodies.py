@@ -329,7 +329,8 @@ def city_lights(width=256):
         logging.warning("Space mode draws Earth's night side without city lights: %s", error)
     height = width // 2
     counts, _, _ = np.histogram2d(np.asarray(lat), np.asarray(lon), bins=(height, width), range=((-90, 90), (0, 360)))
-    return np.clip(np.log1p(counts[::-1]) / 1.6, 0, 1)
+    # Only clusters light up, as cities do; a lone airfield stays dark
+    return np.clip((np.log1p(counts[::-1]) - 0.8) / 2.2, 0, 1)
 
 
 def _mars(width=128):
@@ -400,7 +401,36 @@ def _neptune(width=128):
     return _blend(rgb, (220, 232, 255), clouds)
 
 
-TEXTURES = {"sun": _sun, "mercury": _mercury, "venus": _venus, "earth": _earth, "earth_clouds": _earth_clouds, "city_lights": lambda: city_lights(), "mars": _mars, "jupiter": _jupiter, "saturn": _saturn, "uranus": _uranus, "neptune": _neptune}
+@cache
+def moon_photo():
+    """The bundled near-side photo of the Moon (icons/moon/moon.png) as albedo 0-1, lunar north up, or None."""
+    try:
+        with Image.open(os.path.join(shared_config.icons_dir, "moon", "moon.png")) as atlas:
+            # The portrait needs -75 degrees to put lunar north up; the disk then fills the crop
+            disk = atlas.convert("L").rotate(-75, Image.Resampling.BICUBIC).crop((25, 25, 275, 275))
+    except OSError as error:
+        logging.warning("Space mode draws the Moon without its near side: %s", error)
+        return None
+    return np.asarray(disk, dtype=float) / 255
+
+
+def _moon(width=256):
+    """The near side from the photo, wrapped onto the hemisphere that faces Earth, and an invented far side."""
+    lat, lon, p = sphere_grid(width)
+    craters = np.clip((fbm(p * 16, 2, seed=117) - 0.66) * 4, 0, 1)
+    albedo = 0.62 + 0.3 * (fbm(p * 5, 4, seed=111) - 0.5) - 0.22 * np.clip((fbm(p * 1.7, 3, seed=113) - 0.64) * 5, 0, 1) + 0.25 * craters
+    photo = moon_photo()
+    if photo is not None:
+        size = photo.shape[0] - 1
+        x, y, facing = np.cos(lat) * np.sin(lon), np.sin(lat), np.cos(lat) * np.cos(lon)
+        near = photo[np.clip(((1 - y) / 2 * size).astype(int), 0, size), np.clip(((x + 1) / 2 * size).astype(int), 0, size)]
+        # The photo's limb is foreshortened to nothing, so the invented surface takes over before it
+        weight = np.clip((facing - 0.12) / 0.3, 0, 1)
+        albedo = albedo + (0.12 + 1.05 * near - albedo) * weight
+    return np.clip(albedo, 0, 1.2)[..., None] * np.array((214.0, 210, 202))
+
+
+TEXTURES = {"sun": _sun, "mercury": _mercury, "venus": _venus, "earth": _earth, "earth_clouds": _earth_clouds, "city_lights": lambda: city_lights(), "moon": _moon, "mars": _mars, "jupiter": _jupiter, "saturn": _saturn, "uranus": _uranus, "neptune": _neptune}
 
 
 @cache

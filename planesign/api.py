@@ -554,6 +554,9 @@ def set_mode(mode):
     if mode not in DisplayMode.__members__:
         return bad_request("Unknown mode")
     shared_config.shared_mode.value = DisplayMode[mode].value
+    if mode == "SPACE":
+        # The Space button starts the tour; the tellurion has its own button (/space/tour/sun-earth-moon)
+        shared_config.shared_space_view.value = 0
     if request.args:
         shared_config.arg_dict.update(request.args)
     shared_config.shared_forced_sign_update.set()
@@ -706,6 +709,7 @@ def get_mode_options():
             "snow_mode": shared_config.shared_snow_mode.value,
             "mandelbrot_color": shared_config.shared_mandelbrot_color.value,
             "mandelbrot_colorscale": shared_config.shared_mandelbrot_colorscale.value,
+            "space_view": space.LUNAR if shared_config.shared_space_view.value == 1 else space.ORRERY,
         }
     )
 
@@ -931,11 +935,12 @@ def set_lightning_mode(mode):
 
 @app.route("/space/tour/<stop>")
 def space_tour(stop):
-    """Fly Space mode's camera to a stop on its tour (orrery, sun or a planet), switching to Space first if needed."""
+    """Fly Space mode's camera to a stop on its tour (orrery, sun or a planet), or to the Sun-Earth-Moon tellurion,
+    which stays until another stop is chosen. Switches to Space first if needed."""
     stop = stop.lower()
-    if stop not in space.ITINERARY:
-        return bad_request(f"Unknown stop; choose from {', '.join(space.ITINERARY)}")
-    shared_config.shared_space_stop.value = space.ITINERARY.index(stop)
+    if stop not in space.STOP_KEYS:
+        return bad_request(f"Unknown stop; choose from {', '.join(space.STOP_KEYS)}")
+    shared_config.shared_space_stop.value = space.STOP_KEYS.index(stop)
     # Space mode picks the request up on its next frame; only another mode needs to be interrupted
     if shared_config.shared_mode.value != DisplayMode.SPACE.value:
         shared_config.shared_mode.value = DisplayMode.SPACE.value

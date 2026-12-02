@@ -43,6 +43,10 @@ MIN_PLANET_RADIUS = 0.04
 CITY_LIGHT = np.array((255, 178, 84), np.float32)
 OCEAN_GLINT = np.array((255, 236, 200), np.float32)
 CLOUD = np.array((242, 246, 255), np.float32)
+SUNRISE_AIR = np.array((255, 150, 90), np.float32)
+BEAM = np.array((255, 196, 120), np.float32)
+LUNAR_TRACK = np.array((96, 104, 124), np.float32)
+MOONLIGHT = np.array((206, 214, 236), np.float32)
 
 
 def normalize(v):
@@ -64,19 +68,99 @@ def smoothstep(edge0, edge1, x):
     return t * t * (3 - 2 * t)
 
 
+# The tellurion enlarges Earth and the Moon and draws the Moon in closer, so all three bodies, the Moon's
+# whole orbit and its phase read on a 32-pixel panel
+SPOT_EARTH_RADIUS, SPOT_MOON_RADIUS, SPOT_MOON_DISTANCE = 0.10, 0.047, 0.22
+MOON_POLE = sb.ecliptic_direction(269.9949, 66.5392)
+
+
+def earth_radius(state):
+    return sb.BODIES["earth"].radius + (SPOT_EARTH_RADIUS - sb.BODIES["earth"].radius) * state.spotlight
+
+
+def moon_size(state):
+    """The Moon's radius and its distance from Earth's center, in model units."""
+    moon = sb.BODIES["earth"].moons[0]
+    return moon.radius + (SPOT_MOON_RADIUS - moon.radius) * state.spotlight, moon.distance + (SPOT_MOON_DISTANCE - moon.distance) * state.spotlight
+
+
+def disk_overlap(r1, r2, d):
+    """Area where two circles of radii r1 and r2, with centers d apart, overlap."""
+    d = np.maximum(d, 1e-9)
+    c1 = np.clip((d * d + r1 * r1 - r2 * r2) / (2 * d * r1), -1, 1)
+    c2 = np.clip((d * d + r2 * r2 - r1 * r1) / (2 * d * r2), -1, 1)
+    k = np.sqrt(np.maximum((-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2), 0))
+    partial = r1 * r1 * np.arccos(c1) + r2 * r2 * np.arccos(c2) - 0.5 * k
+    inside = math.pi * np.minimum(r1, r2) ** 2
+    return np.where(d >= r1 + r2, 0.0, np.where(d <= np.abs(r1 - r2), inside, partial))
+
+
+# Typical angular radii (radians) of Earth's shadow where the Moon crosses it, and of the Moon itself
+UMBRA, PENUMBRA, MOON_DISK = 0.0122, 0.0215, 0.0045
+
+
+def _scalar(values):
+    return float(values) if np.ndim(values) == 0 else values
+
+
+def lunar_eclipse(moon_direction, earth):
+    """Share of the Moon inside Earth's real umbra and penumbra, from the Moon's true direction (or rows of them).
+
+    The model's own shadows are far too wide to judge eclipses by: drawn to scale, the Moon would be 60 Earth radii
+    out, and Earth's shadow only catches it on the rare full moons near the Moon's nodes.
+    """
+    angle = np.arccos(np.clip(moon_direction @ unit(earth), -1.0, 1.0))
+    area = math.pi * MOON_DISK * MOON_DISK
+    return _scalar(disk_overlap(MOON_DISK, UMBRA, angle) / area), _scalar(disk_overlap(MOON_DISK, PENUMBRA, angle) / area)
+
+
+# Largest Sun-Moon separation, seen from Earth's center, at which the Moon's shadow still touches Earth, and
+# below which its umbra (or antumbra) does too, making the eclipse total (or annular) somewhere: Earth's radius
+# over the Moon's distance
+SOLAR_LIMIT, CENTRAL_LIMIT = 0.0258, 0.0166
+
+
+def solar_eclipse(moon_direction, earth):
+    """How squarely the Moon's real shadow falls on Earth: 0 without a solar eclipse, 1 for a central one."""
+    angle = np.arccos(np.clip(moon_direction @ -unit(earth), -1.0, 1.0))
+    return _scalar(smoothstep(SOLAR_LIMIT, SOLAR_LIMIT * 0.35, angle))
+
+
+def sun_visible(points, occluders):
+    """Share of the Sun's disk each point sees past the occluding spheres: 0 in an umbra, between in a penumbra.
+
+    The Sun is drawn hundreds of times larger than life, so shadows have broad penumbras, like a textbook diagram.
+    """
+    to_sun = -points
+    d_sun = np.sqrt((to_sun * to_sun).sum(-1))
+    a = np.arcsin(np.clip(sb.SUN.radius / d_sun, 0, 1))
+    visible = np.ones(points.shape[:-1])
+    for center, radius in occluders:
+        rel = center - points
+        d_occ = np.sqrt((rel * rel).sum(-1))
+        b = np.arcsin(np.clip(radius / np.maximum(d_occ, radius), 0, 1))
+        cos_sep = (to_sun * rel).sum(-1) / np.maximum(d_sun * d_occ, 1e-12)
+        between = (cos_sep > 0) & (d_occ < d_sun)
+        covered = disk_overlap(a, b, np.arccos(np.clip(cos_sep, -1, 1))) / (math.pi * a * a)
+        visible = visible * (1 - np.where(between, np.clip(covered, 0, 1), 0.0))
+    return visible
+
+
 @dataclass(frozen=True)
 class Camera:
     eye: np.ndarray
     target: np.ndarray
     focal: float = 110.0  # pixels: 60 degrees across the panel
     center_x: float = CENTER_X  # column the optical axis lands on; moving it frames a subject off center
+    up: np.ndarray | None = None  # world direction that points up the panel; None keeps ecliptic north up
 
     @cached_property
     def axes(self):
-        """Rows: right, up, forward. Up is always toward ecliptic north."""
+        """Rows: right, up, forward."""
         forward = unit(self.target - self.eye)
-        length = math.hypot(forward[0], forward[1])
-        right = np.array((forward[1] / length, -forward[0] / length, 0.0)) if length > 1e-6 else np.array((1.0, 0.0, 0.0))
+        right = cross(forward, UP if self.up is None else self.up)
+        length = math.sqrt(right @ right)
+        right = right / length if length > 1e-6 else np.array((1.0, 0.0, 0.0))
         return np.stack((right, cross(right, forward), forward))
 
     def project(self, points):
@@ -104,6 +188,9 @@ class SceneState:
     days: float = 0.0  # model days past the epoch of the asteroid belt's positions
     arms: float = 1.0  # brightness of the orrery's brass arms
     focus: dict = field(default_factory=dict)  # body key -> brightness of its own arm and post, over arms
+    # 0 shows the orrery; 1 the tellurion: only the Sun, Earth and Moon, with Earth and Moon enlarged
+    spotlight: float = 0.0
+    moon_normal: np.ndarray | None = None  # pole of the Moon's orbit around Earth
 
 
 # --- Points -----------------------------------------------------------------------------------------------
@@ -315,7 +402,12 @@ def _shade_planet(body, state, normal, view, light, elapsed, screen_radius, surf
     albedo = _lookup(sb.texture_level(body.key, level), local)
     mu0 = normal @ light
     mu = np.clip((normal * view).sum(-1), 0, 1)
-    sunlit = _moon_shadows(surface, light, moons) if moons and surface is not None else 1.0
+    if not moons or surface is None:
+        sunlit = 1.0
+    elif body.key == "earth":
+        sunlit = sun_visible(surface, moons)  # the Moon's umbra and penumbra, in a real solar eclipse
+    else:
+        sunlit = _moon_shadows(surface, light, moons)
     day = _daylight(mu0) * sunlit
     rgb = albedo[:, :3]
     if body.key == "earth":
@@ -334,7 +426,9 @@ def _shade_planet(body, state, normal, view, light, elapsed, screen_radius, surf
     shaded = shaded + rgb * 0.025  # a hint of the night side against black space
     if body.atmosphere is not None:
         rim = (1 - mu) ** 3 * smoothstep(-0.3, 0.35, mu0)
-        shaded = shaded + np.asarray(body.atmosphere, np.float32) * (0.85 * rim)[:, None]
+        # Seen against the Sun, the air at the limb glows with forward-scattered light
+        backlit = np.clip(-(view @ light), 0, 1) ** 3 * (1 - mu) ** 4
+        shaded = shaded + np.asarray(body.atmosphere, np.float32) * (0.85 * rim)[:, None] + SUNRISE_AIR * (1.3 * backlit)[:, None]
     return shaded
 
 
@@ -412,18 +506,18 @@ DISC_U, DISC_V = _disc_samples()
 DISC_W = np.sqrt(np.clip(1 - DISC_U**2 - DISC_V**2, 0, 1))
 
 
-def _small_sphere(discs, camera, center, footprint, dot, light):
+def _small_sphere(discs, camera, center, footprint, dot, light, opacity=1.0):
     """A disk a few pixels across: shaded samples splatted over its area, cheaper than casting rays."""
     sx, sy, screen_radius, _ = footprint
     right, up, forward = camera.axes
     normal = DISC_U[:, None] * right + DISC_V[:, None] * up - DISC_W[:, None] * forward
     lit = 0.06 + _daylight(normal @ light) if light is not None else np.ones(len(DISC_U))
-    area = math.pi * screen_radius * screen_radius / len(DISC_U)
+    area = math.pi * screen_radius * screen_radius / len(DISC_U) * opacity
     rgba = np.column_stack((np.asarray(dot, np.float32)[None, :] * lit[:, None], np.ones(len(DISC_U)))) * area
     discs.add(sx + DISC_U * screen_radius, sy - DISC_V * screen_radius, rgba, np.full(len(DISC_U), (center - camera.eye) @ forward))
 
 
-def _render_sphere(color, zbuf, camera, center, radius, shade, footprint, rings=None):
+def _render_sphere(color, zbuf, camera, center, radius, shade, footprint, rings=None, opacity=1.0):
     """Ray cast one sphere (and its rings) into the frame.
 
     Large disks take one ray per pixel with exact coverage at the limb; small ones are supersampled,
@@ -471,6 +565,8 @@ def _render_sphere(color, zbuf, camera, center, radius, shade, footprint, rings=
         rgb = np.where(front, ring_rgb * a + rgb * (1 - a), rgb + ring_rgb * a * (1 - coverage[:, None]))
         coverage = np.where(front[:, 0], ring_alpha + coverage * (1 - ring_alpha), coverage + ring_alpha * (1 - coverage))
     depth = np.where(touched & (coverage > 0.5), t * (rays @ camera.axes[2]), np.inf)
+    if opacity < 1:
+        rgb, coverage = rgb * opacity, coverage * opacity
     h, w = y1 - y0, x1 - x0
     if ss > 1:
         rgb = rgb.reshape(h, ss, w, ss, 3).mean(axis=(1, 3))
@@ -500,17 +596,37 @@ def _moon_orbits(key):
 
 
 def _moon_positions(body, center, state, elapsed):
+    """(moon, center, radius) for each of a planet's moons."""
     if body.key == "earth":
-        moon = body.moons[0]
-        return [(moon, center + state.moon_direction * moon.distance)]
+        radius, distance = moon_size(state)
+        return [(body.moons[0], center + state.moon_direction * distance, radius)]
     placed = []
     for moon, u, v in _moon_orbits(body.key):
         angle = math.radians(moon.phase) + math.tau * elapsed / moon.period
-        placed.append((moon, center + moon.distance * (u * math.cos(angle) + v * math.sin(angle))))
+        placed.append((moon, center + moon.distance * (u * math.cos(angle) + v * math.sin(angle)), moon.radius))
     return placed
 
 
-def _corona(color, footprint, elapsed):
+def _shade_luna(normal, view, screen_radius, moon_center, earth_center, eclipse):
+    """Earth's Moon: its near side always faces Earth; earthshine lights its night side, and in Earth's umbra
+    it turns the red of every sunset on Earth at once."""
+    toward = unit(earth_center - moon_center)
+    meridian = unit(toward - MOON_POLE * (toward @ MOON_POLE))
+    local = normal @ np.stack((meridian, cross(MOON_POLE, meridian), MOON_POLE)).T
+    albedo = _lookup(sb.texture_level("moon", _level(screen_radius)), local)
+    light = unit(-moon_center)
+    mu0 = normal @ light
+    umbral, penumbral = eclipse
+    visible = (1 - 0.97 * umbral) * (1 - 0.35 * (penumbral - umbral))
+    day = _daylight(mu0) * visible
+    # Earth's lit share as seen from the Moon sets how bright earthshine is
+    earth_lit = 0.5 + 0.5 * float(unit(-earth_center) @ -toward)
+    earthshine = 0.05 * earth_lit * np.clip(normal @ toward, 0, 1)
+    blood = umbral * smoothstep(-0.05, 0.3, mu0) * 0.3
+    return albedo * (day + earthshine)[:, None] + albedo * blood[:, None] * np.array((1.0, 0.24, 0.12), np.float32)
+
+
+def _corona(color, footprint, elapsed, exposure=1.0):
     sx, sy, screen_radius, _ = footprint
     reach = 1.2 * screen_radius + 30
     x0, x1 = max(0, math.floor(sx - reach)), min(WIDTH, math.ceil(sx + reach))
@@ -523,8 +639,8 @@ def _corona(color, footprint, elapsed):
     angle = np.arctan2(dy, dx)
     streamers = 1 + 0.4 * np.sin(4 * angle + 0.11 * elapsed) * np.sin(7 * angle - 0.07 * elapsed + 1.3)
     glow = 0.5 * np.exp(-h / (0.12 * screen_radius + 0.8)) + 0.2 * np.exp(-h / (0.5 * screen_radius + 2.5)) * streamers
-    # A short anamorphic streak through the Sun, like a cinema lens
-    flare = np.exp(-np.abs(dy) / 0.55 - np.abs(dx) / (1.5 * screen_radius + 8)) * 0.16 * (r > screen_radius)
+    # A short anamorphic streak through the Sun, like a cinema lens; it needs the Sun itself in view
+    flare = np.exp(-np.abs(dy) / 0.55 - np.abs(dx) / (1.5 * screen_radius + 8)) * 0.16 * exposure * (r > screen_radius)
     # Both end at a floor rather than fading forever: a faint tint across the panel reads as haze on LEDs
     glow = np.maximum(glow - GLOW_FLOOR, 0)
     flare = np.maximum(flare - GLOW_FLOOR, 0)
@@ -552,6 +668,114 @@ def _prominences(points, footprint, elapsed):
             points.add(sx + reach * np.cos(theta), sy - reach * np.sin(theta), PROMINENCE[None, :] * weight[:, None])
 
 
+# --- Sunlight -----------------------------------------------------------------------------------------------
+
+
+def _streaks(angle, elapsed):
+    """Ray structure around the Sun: incommensurate ripples, slowly shimmering, so beams never repeat."""
+    s = 0.5 + 0.22 * np.sin(29 * angle + 0.05 * elapsed) + 0.16 * np.sin(53 * angle - 0.04 * elapsed + 1.3) + 0.12 * np.sin(97 * angle + 0.03 * elapsed + 2.1)
+    return s * s
+
+
+def _sunlit_dust(color, camera, state, occluders, elapsed, strength):
+    """Sunlight on a fine dust in the plane of the orbits, seen from above: beams fan out from the Sun and Earth
+    and the Moon cut true umbra and penumbra cones out of them."""
+    rays = camera.rays(PIXEL_X.ravel(), PIXEL_Y.ravel())
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = -camera.eye[2] / rays[:, 2]
+    seen = np.isfinite(t) & (t > 0)
+    if not seen.any():
+        return
+    plane = camera.eye + np.where(seen, t, 0)[:, None] * rays
+    from_sun = np.hypot(plane[:, 0], plane[:, 1])
+    falloff = (sb.BODIES["earth"].track / np.maximum(from_sun, sb.SUN.radius)) ** 1.5
+    glow = strength * 0.075 * falloff * _streaks(np.arctan2(plane[:, 1], plane[:, 0]), elapsed) ** 1.5 * sun_visible(plane, occluders)
+    glow = np.maximum(np.where(seen, glow, 0) - GLOW_FLOOR, 0)
+    color += glow.reshape(HEIGHT, WIDTH, 1) * BEAM
+
+
+GRID_Y, GRID_X = np.mgrid[0:HEIGHT:2, 0:WIDTH:2].astype(np.float32) + 0.5
+RAY_STEPS = (np.arange(18, dtype=np.float32) + 0.5) / 18
+
+
+def _exposed(sun_print, occluders):
+    """Share of the Sun's disk left uncovered on screen, and the occluder covering most of it."""
+    sx, sy, radius, _ = sun_print
+    covered, main, most = 0.0, None, 0.0
+    for ox, oy, orad in occluders:
+        area = float(disk_overlap(radius, orad, math.hypot(ox - sx, oy - sy)))
+        covered += area
+        if area > most:
+            main, most = (ox, oy, orad), area
+    return max(0.0, 1 - covered / (math.pi * radius * radius)), main
+
+
+def _god_rays(color, sun_print, occluders, elapsed, strength):
+    """Light shafts on screen from whatever part of the Sun's disk shows, radial-blurred at half resolution:
+    when Earth or the Moon hides most of the Sun, the rays burst from the sliver at the limb."""
+    sx, sy, radius, _ = sun_print
+    qx = GRID_X[..., None] + (sx - GRID_X[..., None]) * RAY_STEPS
+    qy = GRID_Y[..., None] + (sy - GRID_Y[..., None]) * RAY_STEPS
+    d = np.hypot(qx - sx, qy - sy)
+    emit = np.clip((radius - d) / 1.5 + 0.5, 0, 1) + 0.3 * np.exp(-np.maximum(d - radius, 0) / (0.25 * radius + 1.5))
+    for ox, oy, orad in occluders:
+        emit = emit * np.clip((np.hypot(qx - ox, qy - oy) - orad) / 1.2 + 0.5, 0, 1)
+    shafts = emit.mean(-1) * (0.35 + 0.65 * _streaks(np.arctan2(GRID_Y - sy, GRID_X - sx) * 0.5, elapsed))
+    shafts = np.maximum(strength * 0.85 * shafts - GLOW_FLOOR, 0)
+    color += np.repeat(np.repeat(shafts, 2, axis=0), 2, axis=1)[..., None] * BEAM
+
+
+GHOSTS = ((0.45, 1.6, (120, 200, 255)), (0.9, 3.2, (150, 120, 255)), (1.45, 2.2, (255, 170, 90)))
+
+
+def _flare(points, sun_print, occluders, elapsed, strength):
+    """A starburst where the Sun breaks past a limb, brightest at the first sliver, and lens ghosts across the frame."""
+    sx, sy, radius, _ = sun_print
+    exposed, main = _exposed(sun_print, occluders)
+    if exposed <= 0 or strength <= 0:
+        return
+    # The diamond: brightest the moment the Sun first peeks out, settling to a softer glare once it is clear
+    burst = strength * (smoothstep(0.0, 0.04, exposed) * (1 - 0.75 * smoothstep(0.12, 0.6, exposed)))
+    if main is not None and exposed < 0.999:
+        ox, oy, _ = main
+        away = math.atan2(sy - oy, sx - ox)
+        px, py = sx + radius * 0.95 * math.cos(away), sy + radius * 0.95 * math.sin(away)
+    else:
+        px, py = sx, sy
+    spin = 0.05 * elapsed
+    reach = 5 + 22 * burst
+    s = np.linspace(0, 1, 40)
+    for i in range(6):
+        angle = spin + i * math.pi / 3
+        long = 1.0 if i % 3 == 0 else 0.6  # one long horizontal pair, as anamorphic lenses draw it
+        fade = (1 - s) ** 2 * burst * 0.9 * (reach * long / len(s))
+        points.add(px + np.cos(angle) * s * reach * long, py + np.sin(angle) * s * reach * long, np.outer(fade, (255, 236, 200)).astype(np.float32))
+    core = np.linspace(0, math.tau, 12, endpoint=False)
+    points.add(px + 0.7 * np.cos(core), py + 0.7 * np.sin(core), np.tile(np.float32((255, 244, 220)) * burst * 0.5, (12, 1)))
+    # Ghosts lie on the line from the Sun through the middle of the frame
+    for k, size, rgb in GHOSTS:
+        gx, gy = CENTER_X + (CENTER_X - sx) * k, CENTER_Y + (CENTER_Y - sy) * k
+        ring = np.linspace(0, math.tau, max(8, int(size * 7)), endpoint=False)
+        glow = np.float32(rgb) * strength * min(1.0, exposed * 2) * 0.12 * (math.tau * size / len(ring))
+        points.add(gx + size * np.cos(ring), gy + size * np.sin(ring), np.tile(glow, (len(ring), 1)))
+
+
+def _air_halo(color, earth_print, sun_print, backlit):
+    """Earth's atmosphere lit from behind: a thin bright ring around the dark disk, warmest toward the Sun."""
+    ex, ey, radius, _ = earth_print
+    sx, sy = sun_print[:2]
+    reach = radius + 6
+    x0, x1 = max(0, math.floor(ex - reach)), min(WIDTH, math.ceil(ex + reach) + 1)
+    y0, y1 = max(0, math.floor(ey - reach)), min(HEIGHT, math.ceil(ey + reach) + 1)
+    if x0 >= x1 or y0 >= y1:
+        return
+    dx, dy = PIXEL_X[y0:y1, x0:x1] - ex, PIXEL_Y[y0:y1, x0:x1] - ey
+    d = np.hypot(dx, dy)
+    toward = np.clip((dx * (sx - ex) + dy * (sy - ey)) / np.maximum(d * math.hypot(sx - ex, sy - ey), 1e-6), 0, 1)
+    ring = np.exp(-(((d - radius - 0.6) / 1.3) ** 2)) * (0.15 + 0.85 * toward**6) * backlit
+    color[y0:y1, x0:x1] += ring[..., None] * (SUNRISE_AIR * toward[..., None] ** 2 + np.float32((90, 140, 255)) * (1 - toward[..., None] ** 2))
+
+
 # --- Orrery -----------------------------------------------------------------------------------------------
 
 
@@ -567,6 +791,7 @@ BELT = _belt()
 TRACK_RADII = np.array([body.track for body in sb.PLANETS])
 TRACK_COLORS = np.array([body.color for body in sb.PLANETS], np.float32) * 0.6
 TRACK_CLEARANCE = np.array([body.radius for body in sb.PLANETS])
+TRACK_KEYS = np.array([body.key for body in sb.PLANETS])
 TRACK_ANGLES = np.tile(np.linspace(-math.pi, math.pi, 97), (len(sb.PLANETS), 1))
 TRAIL_LENGTH = 1.15  # radians of orbit lit behind each planet
 
@@ -591,7 +816,33 @@ def _draw_tracks(points, camera, state):
     # Fade a track where it runs through its planet, so it never cuts across the disk
     chord = 2 * TRACK_RADII[track] * np.abs(np.sin(theta / 2))
     clear = smoothstep(TRACK_CLEARANCE[track] * 1.05, TRACK_CLEARANCE[track] * 2.4, chord)
-    rgb = (TRACK + TRACK_COLORS[track] * trail[:, None]) * (length * clear * _depth_cue(camera, z))[:, None]
+    # The tellurion keeps only the glow trailing Earth, and only from above: edge-on it slices across the frame
+    base = 1.0 - state.spotlight
+    glow = np.where(TRACK_KEYS[track] == "earth", 1.0 - state.spotlight * (1 - _overhead(camera)), base)
+    rgb = (TRACK * base + TRACK_COLORS[track] * (trail * glow)[:, None]) * (length * clear * _depth_cue(camera, z))[:, None]
+    points.add(x, y, rgb, z)
+
+
+def _draw_rods(points, camera, starts, ends, strengths):
+    """Brass rods lit by the Sun, with a glint wherever a rod catches it toward the camera."""
+    strengths = np.asarray(strengths, float)
+    if not strengths.any():
+        return
+    starts, ends = np.array(starts), np.array(ends)
+    params = np.tile(np.linspace(0, 1, 9), (len(starts), 1))
+    coarse = starts[:, None, :] + params[..., None] * (ends - starts)[:, None, :]
+    rod, s, length = _refine(camera, coarse, params)
+    if not len(s):
+        return
+    axis = normalize(ends - starts)[rod]
+    world = starts[rod] + s[:, None] * (ends - starts)[rod]
+    x, y, z = camera.project(world)
+    light = normalize(-world)
+    view = normalize(camera.eye - world)
+    along = (light * axis).sum(1)
+    diffuse = np.sqrt(np.clip(1 - along * along, 0, 1))
+    glint = np.exp(-(((normalize(light + view) * axis).sum(1)) ** 2) / 0.003)
+    rgb = (BRASS * (0.2 + 0.5 * diffuse)[:, None] + BRASS_GLINT * glint[:, None]) * (strengths[rod] * 0.75 * length * _depth_cue(camera, z))[:, None]
     points.add(x, y, rgb, z)
 
 
@@ -599,43 +850,62 @@ def _draw_arms(points, camera, state):
     """The orrery's brass: a spindle under the Sun, and for each planet an arm out from it and a post up."""
     starts, ends, strengths = [np.array((0.0, 0.0, -sb.SUN.radius * 0.9))], [np.array((0.0, 0.0, -4.0))], [max(state.arms, state.focus.get("sun", 0.0))]
     for i, body in enumerate(sb.PLANETS):
-        strength = max(state.arms, state.focus.get(body.key, 0.0))
+        strength = max(state.arms, state.focus.get(body.key, 0.0)) * (1.0 if body.key == "earth" else 1.0 - state.spotlight)
         if strength <= 0:
             continue
         p = state.positions[body.key]
         foot = np.array((p[0], p[1], -0.22 - 0.045 * i))
         starts += [np.array((0.0, 0.0, foot[2])), foot]
-        ends += [foot, p - np.array((0.0, 0.0, body.radius))]
+        ends += [foot, p - np.array((0.0, 0.0, earth_radius(state) if body.key == "earth" else body.radius))]
         strengths += [strength, strength]
-    strengths = np.array(strengths)
-    if not strengths.any():
+    _draw_rods(points, camera, starts, ends, strengths)
+
+
+def _draw_lunar_rig(points, camera, state):
+    """The tellurion's Moon: its orbit around Earth with a silver trail, ticks where the phases fall (fixed
+    against the sunlight) and a small brass arm out from Earth's post that carries it round like a clock hand."""
+    spot = state.spotlight * _overhead(camera)
+    if spot <= 0.01:
         return
-    starts, ends = np.array(starts), np.array(ends)
-    params = np.tile(np.linspace(0, 1, 9), (len(starts), 1))
-    coarse = starts[:, None, :] + params[..., None] * (ends - starts)[:, None, :]
-    arm, s, length = _refine(camera, coarse, params)
-    if not len(s):
-        return
-    axis = normalize(ends - starts)[arm]
-    world = starts[arm] + s[:, None] * (ends - starts)[arm]
-    x, y, z = camera.project(world)
-    light = normalize(-world)
-    view = normalize(camera.eye - world)
-    along = (light * axis).sum(1)
-    diffuse = np.sqrt(np.clip(1 - along * along, 0, 1))
-    glint = np.exp(-(((normalize(light + view) * axis).sum(1)) ** 2) / 0.003)
-    rgb = (BRASS * (0.2 + 0.5 * diffuse)[:, None] + BRASS_GLINT * glint[:, None]) * (strengths[arm] * 0.75 * length * _depth_cue(camera, z))[:, None]
-    points.add(x, y, rgb, z)
+    earth = state.positions["earth"]
+    moon_radius, distance = moon_size(state)
+    normal = UP if state.moon_normal is None else state.moon_normal
+    a = unit(state.moon_direction - normal * (state.moon_direction @ normal))
+    b = cross(normal, a)
+    angles = np.linspace(-math.pi, math.pi, 73)[None, :]
+    coarse = earth + distance * (np.cos(angles)[..., None] * a + np.sin(angles)[..., None] * b)
+    _, theta, length = _refine(camera, coarse, angles)
+    if len(theta):
+        world = earth + distance * (np.cos(theta)[:, None] * a + np.sin(theta)[:, None] * b)
+        x, y, z = camera.project(world)
+        behind = (-theta) % math.tau
+        trail = np.exp(-behind / 1.2) * (behind < math.pi)
+        clear = smoothstep(moon_radius * 1.1, moon_radius * 2.6, 2 * distance * np.abs(np.sin(theta / 2)))
+        rgb = (LUNAR_TRACK + MOONLIGHT * 0.45 * trail[:, None]) * (length * clear * spot * _depth_cue(camera, z))[:, None]
+        points.add(x, y, rgb, z)
+    # New, first quarter, full and last quarter: where the Moon must be for each, whatever the date
+    sunward = unit(-earth - normal * (-earth @ normal))
+    quarter = cross(normal, sunward)
+    for direction, level in ((sunward, 0.45), (quarter, 0.75), (-sunward, 1.0), (-quarter, 0.75)):
+        tick = earth + direction[None, :] * (distance + np.array((0.028, 0.045)))[:, None]
+        x, y, z = camera.project(tick)
+        points.add(x, y, np.tile(BRASS_GLINT * 0.5 * level * spot, (2, 1)), z)
+    moon = earth + state.moon_direction * distance
+    joint = earth - np.array((0.0, 0.0, earth_radius(state) + 0.05))
+    elbow = np.array((moon[0], moon[1], joint[2]))
+    _draw_rods(points, camera, [joint, elbow], [elbow, moon - np.array((0.0, 0.0, moon_radius))], [spot, spot])
 
 
 def _draw_belt(points, camera, state):
+    if state.spotlight >= 0.99:
+        return
     radius, theta0, z0, brightness, period = BELT
     theta = theta0 + math.tau * state.days / period
     world = np.stack((radius * np.cos(theta), radius * np.sin(theta), z0), axis=-1)
     x, y, z = camera.project(world)
     front = z > 0.02
     near = np.clip(0.35 / np.maximum(z, 0.02), 0, 4)
-    rgb = ROCK * (brightness * (0.22 + 0.5 * near) * _depth_cue(camera, z))[:, None]
+    rgb = ROCK * (brightness * (0.22 + 0.5 * near) * (1 - state.spotlight) * _depth_cue(camera, z))[:, None]
     points.add(x[front], y[front], rgb[front], z[front])
 
 
@@ -643,12 +913,12 @@ def _draw_home(points, camera, state, elapsed):
     """A pulsing ping on the sign's own location, once Earth is big enough to show it."""
     if state.observer is None:
         return
-    earth = sb.BODIES["earth"]
+    radius = earth_radius(state)
     center = state.positions["earth"]
-    footprint = _footprint(camera, center, earth.radius)
+    footprint = _footprint(camera, center, radius)
     if footprint is None or footprint[2] < 4:
         return
-    spot = center + state.observer * earth.radius
+    spot = center + state.observer * radius
     facing = float(unit(camera.eye - spot) @ state.observer)
     fade = float(smoothstep(0.1, 0.35, facing) * smoothstep(4, 7, footprint[2]))
     if fade <= 0:
@@ -665,65 +935,106 @@ def _draw_home(points, camera, state, elapsed):
 # --- Frame ------------------------------------------------------------------------------------------------
 
 
+def _plain_shader(color, light):
+    color = np.asarray(color, np.float32)
+    return lambda n, v, r, s: color * (0.03 + _daylight(n @ light))[:, None]
+
+
+def _luna_shader(moon_center, earth, eclipse):
+    return lambda n, v, r, s: _shade_luna(n, v, r, moon_center, earth, eclipse)
+
+
+@dataclass
+class _Sphere:
+    distance: float
+    center: np.ndarray
+    radius: float
+    footprint: tuple
+    shade: object
+    dot: tuple
+    light: np.ndarray | None
+    planet: bool = False  # planets keep a minimum size and a glint when far off
+    rings: tuple | None = None
+    opacity: float = 1.0
+
+
 def render(state, camera, elapsed, previous=None):
     """The scene as float RGB (HEIGHT, WIDTH, 3), before text."""
     background = Points()
     draw_stars(background, camera, elapsed, previous)
     color = background.render(sharpness=0.8)
     zbuf = np.full((HEIGHT, WIDTH), np.inf, np.float32)
+    spot = state.spotlight
+    earth, earth_size = state.positions["earth"], earth_radius(state)
 
-    spheres = []  # (distance, center, radius, footprint, shader, rings, point color, light)
+    spheres = []
+    occluders = []
+    if spot > 0:
+        moon_radius, moon_distance = moon_size(state)
+        occluders = [(earth, earth_size), (earth + state.moon_direction * moon_distance, moon_radius)]
     sun_print = _footprint(camera, np.zeros(3), sb.SUN.radius)
     if sun_print is not None:
-        _corona(color, sun_print, elapsed)
+        _corona(color, sun_print, elapsed, _exposed(sun_print, _screen_occluders(camera, occluders))[0] if occluders else 1.0)
         plasma = Points()
         _prominences(plasma, sun_print, elapsed)
         color += plasma.render()
-        spheres.append((math.dist(camera.eye, (0, 0, 0)), np.zeros(3), sb.SUN.radius, sun_print, lambda n, v, r, s: _shade_sun(n, v, elapsed, r), None, sb.SUN.dot, None))
+        spheres.append(_Sphere(math.dist(camera.eye, (0, 0, 0)), np.zeros(3), sb.SUN.radius, sun_print, lambda n, v, r, s: _shade_sun(n, v, elapsed, r), sb.SUN.dot, None, planet=True))
     for body in sb.PLANETS:
+        opacity = 1.0 if body.key == "earth" else 1.0 - spot
+        if opacity <= 0.01:
+            continue
         center = state.positions[body.key]
         light = unit(-center)
+        radius = earth_size if body.key == "earth" else body.radius
         moons = _moon_positions(body, center, state, elapsed)
-        footprint = _footprint(camera, center, body.radius)
+        footprint = _footprint(camera, center, radius)
         if footprint is not None:
-            rings = (body.key, body.pole_vector, light) if body.key in ("saturn", "uranus") else None
-            casters = [(moon_center, moon.radius) for moon, moon_center in moons]
+            # The model Moon is far too close to judge solar eclipses by, so it shades Earth only during a real one
+            casters = [(moon_center, moon_radius) for _, moon_center, moon_radius in moons]
+            if body.key == "earth" and solar_eclipse(state.moon_direction, center) <= 0:
+                casters = []
 
             def shade_planet(n, v, r, s, body=body, light=light, casters=casters):
                 return _shade_planet(body, state, n, v, light, elapsed, r, s, casters)
 
-            spheres.append((math.dist(center, camera.eye), center, body.radius, footprint, shade_planet, rings, body.dot, light))
-        for moon, moon_center in moons:
-            moon_print = _footprint(camera, moon_center, moon.radius)
-            if moon_print is not None:
-                moon_light = unit(-moon_center)
-                moon_color = np.asarray(moon.color, np.float32)
-                spheres.append((math.dist(moon_center, camera.eye), moon_center, moon.radius, moon_print, lambda n, v, r, s, c=moon_color, l=moon_light: c * (0.03 + _daylight(n @ l))[:, None], None, moon.color, moon_light))
+            rings = (body.key, body.pole_vector, light) if body.key in ("saturn", "uranus") else None
+            spheres.append(_Sphere(math.dist(center, camera.eye), center, radius, footprint, shade_planet, body.dot, light, True, rings, opacity))
+        for moon, moon_center, moon_radius in moons:
+            moon_print = _footprint(camera, moon_center, moon_radius)
+            if moon_print is None:
+                continue
+            shade = _luna_shader(moon_center, earth, lunar_eclipse(state.moon_direction, earth)) if body.key == "earth" else _plain_shader(moon.color, unit(-moon_center))
+            spheres.append(_Sphere(math.dist(moon_center, camera.eye), moon_center, moon_radius, moon_print, shade, moon.color, unit(-moon_center), opacity=opacity))
+
+    if occluders:
+        overhead = _overhead(camera)
+        if overhead > 0:
+            _sunlit_dust(color, camera, state, occluders, elapsed, spot * overhead)
 
     foreground = Points()
     discs = Points(channels=4)
-    for _, center, radius, footprint, shade, rings, dot, light in sorted(spheres, key=lambda item: -item[0]):
-        sx, sy, screen_radius, extent = footprint
-        reach = extent * (2.45 if rings else 1)
+    for sphere in sorted(spheres, key=lambda item: -item.distance):
+        sx, sy, screen_radius, extent = footprint = sphere.footprint
+        reach = extent * (2.45 if sphere.rings else 1)
         if sx + reach < 0 or sx - reach > WIDTH or sy + reach < 0 or sy - reach > HEIGHT:
             continue
-        planet = radius >= MIN_PLANET_RADIUS
-        if planet and screen_radius < MIN_PLANET_PIXELS:
+        if sphere.planet and screen_radius < MIN_PLANET_PIXELS:
             # Far planets keep a readable size; nearer, their true size takes over seamlessly
             footprint = (sx, sy, MIN_PLANET_PIXELS, extent)
             screen_radius = MIN_PLANET_PIXELS
+        light, center = sphere.light, sphere.center
         if screen_radius < 0.7:
             # Too small to shade: a point, as bright as its sunlit share of the disk but never lost
             lit = 1.0 if light is None else 0.5 + 0.5 * float(unit(camera.eye - center) @ light)
-            strength = min(1.0, max(0.45, screen_radius * 2.2)) * (0.35 + 0.65 * lit)
-            foreground.add(np.array([sx]), np.array([sy]), np.asarray(dot, np.float32)[None, :] * strength, np.array([(center - camera.eye) @ camera.axes[2]]))
-        elif screen_radius < 2.5 and (rings is None or not planet):
-            _small_sphere(discs, camera, center, footprint, dot, light)
+            strength = min(1.0, max(0.45, screen_radius * 2.2)) * (0.35 + 0.65 * lit) * sphere.opacity
+            foreground.add(np.array([sx]), np.array([sy]), np.asarray(sphere.dot, np.float32)[None, :] * strength, np.array([(center - camera.eye) @ camera.axes[2]]))
+        elif screen_radius < 2.5 and (sphere.rings is None or not sphere.planet):
+            _small_sphere(discs, camera, center, footprint, sphere.dot, light, sphere.opacity)
         else:
-            _render_sphere(color, zbuf, camera, center, radius, shade, footprint, rings)
-        if screen_radius < 2.5 and planet:
+            _render_sphere(color, zbuf, camera, center, sphere.radius, sphere.shade, footprint, sphere.rings, sphere.opacity)
+        if screen_radius < 2.5 and sphere.planet:
             # Planets far off wear a faint four-point glint, so they read as the jewels of the orrery
-            glint = np.asarray(dot, np.float32) * 0.2 * float(smoothstep(2.5, 0.8, screen_radius))
+            glint = np.asarray(sphere.dot, np.float32) * 0.2 * float(smoothstep(2.5, 0.8, screen_radius)) * sphere.opacity
             reach = screen_radius + 1.2
             depth = np.full(4, (center - camera.eye) @ camera.axes[2])
             foreground.add(sx + np.array((reach, -reach, 0, 0)), sy + np.array((0, 0, reach, -reach)), np.tile(glint, (4, 1)), depth)
@@ -736,8 +1047,41 @@ def render(state, camera, elapsed, previous=None):
     _draw_tracks(foreground, camera, state)
     _draw_arms(foreground, camera, state)
     _draw_belt(foreground, camera, state)
+    _draw_lunar_rig(foreground, camera, state)
     color += foreground.render(zbuf)
     marks = Points()
     _draw_home(marks, camera, state, elapsed)
+    if occluders and sun_print is not None:
+        _sun_spectacle(color, marks, camera, sun_print, occluders, elapsed, spot)
     color += marks.render()
     return np.maximum(color - BLACK_FLOOR, 0) * (255 / (255 - BLACK_FLOOR))
+
+
+def _screen_occluders(camera, occluders):
+    """(x, y, radius) on screen of the occluding spheres that stand between the camera and the Sun."""
+    sun_depth = -camera.eye @ camera.axes[2]
+    screen = []
+    for center, radius in occluders:
+        footprint = _footprint(camera, center, radius)
+        if footprint is not None and (center - camera.eye) @ camera.axes[2] < sun_depth:
+            screen.append(footprint[:3])
+    return screen
+
+
+def _overhead(camera):
+    """How squarely the camera looks down on the plane of the orbits, 0 to 1."""
+    return float(smoothstep(0.35, 0.8, -camera.axes[2][2]))
+
+
+def _sun_spectacle(color, marks, camera, sun_print, occluders, elapsed, spot):
+    """Looking toward the Sun past Earth or the Moon: god rays, the backlit air and the starburst as it breaks free."""
+    toward = float(smoothstep(0.55, 0.92, unit(-camera.eye) @ camera.axes[2])) * spot * (1 - _overhead(camera))
+    if toward <= 0:
+        return
+    screen = _screen_occluders(camera, occluders)
+    _god_rays(color, sun_print, screen, elapsed, toward)
+    earth_print = _footprint(camera, occluders[0][0], occluders[0][1])
+    if earth_print is not None:
+        backlit = max(0.0, float(unit(camera.eye - occluders[0][0]) @ unit(occluders[0][0]))) ** 2
+        _air_halo(color, earth_print, sun_print, backlit * toward)
+    _flare(marks, sun_print, screen, elapsed, toward)
