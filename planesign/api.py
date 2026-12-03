@@ -12,6 +12,7 @@ import threading
 import wave
 from datetime import datetime
 
+import camera
 import flagquiz
 import games
 import lightning
@@ -410,7 +411,13 @@ def save_free_sketch():
     with shared_config.free_sketch_pixels.get_lock():
         pixels = bytes(pixel_buffer)
     img = Image.frombytes("RGB", (128, 32), pixels)
-    filename = "sketch_" + datetime.now().strftime("%Y%m%d_%H%M%S") + ".png"
+    stem = "sketch_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = stem + ".png"
+    # Camera snapshots can come several a second; never overwrite an earlier save.
+    number = 2
+    while os.path.exists(os.path.join(SKETCHES_DIR, filename)):
+        filename = f"{stem}_{number}.png"
+        number += 1
     img.save(os.path.join(SKETCHES_DIR, filename))
     return jsonify({"ok": True, "filename": filename})
 
@@ -1239,8 +1246,16 @@ def api_server():
     server_thread = threading.Thread(target=app_server.serve_forever, name="APIServerHTTP", daemon=True)
     server_thread.start()
 
+    try:
+        camera_server = camera.serve_camera_stream()
+    except OSError as error:
+        camera_server = None
+        logging.error(f"Free Sketch's camera stream could not listen on port {shared_config.camera_port}: {error}")
+
     shared_config.shared_shutdown_event.wait()
 
     logging.info("API server shutting down...")
+    if camera_server is not None:
+        camera_server.shutdown()
     app_server.shutdown()
     app_server.server_close()

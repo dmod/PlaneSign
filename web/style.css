@@ -1850,6 +1850,29 @@ input[type=number] {
   color: black;
 }
 
+.free_sketch_control_button[hidden] {
+  display: none;
+}
+
+.free_sketch_camera_status {
+  min-height: 1.2em;
+  margin: 10px 0 0;
+  text-align: center;
+}
+
+.free_sketch_camera_status.error {
+  color: #ff8a80;
+}
+
+/* The video only feeds the sketch canvas. It stays rendered, because some browsers stop decoding a display:none video. */
+.camera_video {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .free_sketch_rainbow_button.active {
   background: linear-gradient(90deg, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff);
   color: black;

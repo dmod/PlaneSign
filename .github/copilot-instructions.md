@@ -28,6 +28,7 @@ PlaneSign is a Raspberry Pi 4-powered RGB LED matrix display that shows real-tim
 - **`planesign/outside.py`, `outside_scene.py`, `outside_lab.py`** — Outside mode and its lab (`/outside/lab`); see `.github/instructions/outside.instructions.md`.
 - **`planesign/space.py`, `space_scene.py`, `space_bodies.py`** — Space mode's solar system tour of an orrery and its Sun-Earth-Moon tellurion; see `.github/instructions/space.instructions.md`.
 - **`planesign/radio.py`, `fm_demod.py`, `rds.py`, `rtl_tcp.py`** — Radio mode: FM from a remote rtl_tcp SDR (`RADIO_SERVER`), demodulated on the sign and played on its speaker, with RDS station data on the display; see `.github/instructions/radio.instructions.md`.
+- **`planesign/camera.py`** — Free Sketch's camera: the web UI shrinks a phone's camera onto the 128x32 sketch canvas and streams raw RGB frames over a WebSocket, which `camera.py` writes into `free_sketch_pixels`. Flask serves no WebSockets, so `camera.py` runs its own server in the API process on `127.0.0.1:5057`, and both nginx configs need their `location = /api/camera/stream` Upgrade block. Browsers only allow the camera on a secure context, so on plain HTTP the button links to the HTTPS page, as the mic does. To test without a phone, stream frames from a `websockets` client, or use headless Chromium with `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`.
 - **Speaker** — The USB speaker is one ALSA device that only one player can open, and the radio holds it while it plays. Anything new that plays sound calls `utilities.claim_speaker()` before opening the device and `release_speaker()` once its player has exited, or it fails with "device busy" whenever the radio is on.
 - **`planesign/snow.py`** — Parses both legacy `__NEXT_DATA__` pages and current Next.js Flight streams. Hourly weather comes from the resort's weather page, not the daily summary on its snow-report page.
 - **`web/`** — Frontend served by nginx; talks to the Flask API through `/api/`.
@@ -113,7 +114,7 @@ PlaneSign is a Raspberry Pi 4-powered RGB LED matrix display that shows real-tim
 - For screenshots, offline frame rendering and layout comparisons, see `.github/instructions/visual-verification.instructions.md`.
 
 1. Check for an existing emulator before starting another (`ps -eo pid,args | grep __main__.py`). The API uses port 5055 and the frame server 5056. A running instance does not load your Python or template changes, so to test them, stop any old `--web` emulator, even one started by the user or an earlier session, and start a fresh one; no approval is needed. Kill its `__main__.py` process (the one whose parent is not another `__main__.py`), then wait until `ps` shows no `__main__.py` processes before starting the new one: its worker processes can hold 5056 for a few seconds, and a new instance that cannot bind it runs without a frame server. Leave the production container and `sudo` hardware runs alone unless asked.
-2. From the repository root, run the following command, or use the Web Display launch configuration. `--help` lists the testing flags (`--mode`, `--skip-welcome`, `--fake-time`, `--time-speed`, `--config`, `--set`, `--api-port`, `--ws-port`). Pass `--skip-welcome` when checking edits in emulation mode so the sign jumps straight to the starting mode instead of playing the 5-second intro screen (omit it when testing the welcome screen itself):
+2. From the repository root, run the following command, or use the Web Display launch configuration. `--help` lists the testing flags (`--mode`, `--skip-welcome`, `--fake-time`, `--time-speed`, `--config`, `--set`, `--api-port`, `--ws-port`, `--camera-port`). Pass `--skip-welcome` when checking edits in emulation mode so the sign jumps straight to the starting mode instead of playing the 5-second intro screen (omit it when testing the welcome screen itself):
 
 	```bash
 	uv run python planesign/__main__.py --web --skip-welcome
@@ -148,11 +149,11 @@ When the default ports are taken by an instance you should not stop, or a test n
 
 ```bash
 cp sign.conf <session files>/test_sign.conf
-uv run python planesign/__main__.py --web --skip-welcome --api-port 5065 --ws-port 5066 \
+uv run python planesign/__main__.py --web --skip-welcome --api-port 5065 --ws-port 5066 --camera-port 5067 \
 	--config <session files>/test_sign.conf --set MILITARY_TIME=true --mode MOON
 ```
 
-- nginx only proxies `/api/` to 5055. Call the other API directly (`curl http://127.0.0.1:5065/...`), capture frames from `http://127.0.0.1:5066/frame.png`, and preview at `http://localhost/display.html?ws_port=5066`.
+- nginx only proxies `/api/` to 5055 and `/api/camera/stream` to 5057. Call the other API directly (`curl http://127.0.0.1:5065/...`), capture frames from `http://127.0.0.1:5066/frame.png`, and preview at `http://localhost/display.html?ws_port=5066`.
 - `--config PATH` reads and saves settings in that file, so `/write_config` cannot touch `sign.conf`. Keep the copy in the session workspace (it holds API keys) and delete it afterwards. `--set KEY=VALUE` (repeatable) overrides a setting without changing any file.
 - Both instances share the log file, `datafiles/` and `sketches/`. Stop the isolated instance when finished.
 

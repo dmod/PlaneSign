@@ -13,3 +13,4 @@ applyTo: "web/**"
   - Undo test strokes; do not save or delete sketches.
 - For gesture tests, derive coordinates from the dialog's actual bounds, padding and scrollbar width, not from `innerWidth` or a fixed offset. Start outside the canvas and the scrollbar track.
 - If the sign is already in `FREE_SKETCH`, loading the controls can open the modal automatically and cover the mode button. Check for it before clicking.
+- The camera draws onto the sketch canvas only the frames it sends, so the canvas always matches the sign and needs no sync when the camera stops. Keep it that way: a full-canvas `/free_sketch/sync` racing the user's first strokes after Stop can erase them on the sign. Actions that replace the whole sketch (Undo, Clear, loading a saved sketch) stop the camera first.

@@ -94,6 +94,8 @@ datafiles_dir = "./datafiles"
 # networking leaks them into the container's loopback, which silently hijacks the ports.
 api_port = 5055
 ws_port = 5056
+# Free Sketch's camera WebSocket (camera.py); nginx proxies /api/camera/stream to it.
+camera_port = 5057
 config_path = "sign.conf"
 config_overrides = {}
 

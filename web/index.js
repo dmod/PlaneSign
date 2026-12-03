@@ -1775,6 +1775,7 @@ function open_free_sketch_modal() {
     modal.hidden = false;
     modal.setAttribute("aria-hidden", "false");
     update_free_sketch_fullscreen_ui(is_free_sketch_in_browser_fullscreen() || free_sketch_is_fullscreen);
+    prepare_camera_controls();
     load_free_sketch_gallery();
 }
 
@@ -1782,6 +1783,9 @@ function close_free_sketch_modal() {
     var modal = document.getElementById("free_sketch_modal");
     if (!modal) {
         return;
+    }
+    if (camera_feed.wanted) {
+        stop_camera("");
     }
     exit_free_sketch_fullscreen();
     modal.hidden = true;
@@ -2041,6 +2045,7 @@ function set_free_sketch_color(colorHex) {
 }
 
 function clear_free_sketch() {
+    stop_camera_for_edit();
     save_free_sketch_undo_state();
     var canvas = document.getElementById("free_sketch_canvas");
     if (canvas) {
@@ -2120,6 +2125,7 @@ function load_free_sketch_gallery() {
 }
 
 function recall_free_sketch(filename) {
+    stop_camera_for_edit();
     post_json_endpoint("/free_sketch/load/" + filename, {}, function () {
         var canvas = document.getElementById("free_sketch_canvas");
         if (!canvas) {
@@ -2167,6 +2173,7 @@ function undo_free_sketch() {
     if (free_sketch_undo_stack.length === 0) {
         return;
     }
+    stop_camera_for_edit();
     var canvas = document.getElementById("free_sketch_canvas");
     if (!canvas) {
         return;
@@ -2408,6 +2415,12 @@ function paint_free_sketch_pixel(event) {
             pick_color_from_canvas(event);
         }
         free_sketch_last_pixel = { x: x, y: y };
+        return;
+    }
+
+    // The next camera frame would cover anything drawn now.
+    if (camera_feed.wanted) {
+        set_camera_notice("Stop the camera to draw over its last frame.");
         return;
     }
 
@@ -3408,6 +3421,317 @@ function tune_radio(mhz) {
         radio_request("/radio/tune/" + encodeURIComponent(String(mhz).trim()));
     }
 }
+
+// Free Sketch's camera: the phone's camera is cropped to the panel's 4:1 shape and shrunk onto the 128x32
+// sketch canvas, and each frame is sent to the sign as raw RGB bytes over a WebSocket (planesign/camera.py),
+// which writes it into the sketch. Only frames that are sent get drawn here, so the canvas always matches the
+// sign and stopping leaves the last frame on both, ready to draw over.
+var CAMERA_FPS = 20;
+var CAMERA_MAX_RETRIES = 5;
+// Close codes from camera.py.
+var CAMERA_CLOSE_TAKEN_OVER = 4000;
+var CAMERA_CLOSE_NOT_SKETCH = 4001;
+
+var camera_feed = {
+    stream: null,
+    socket: null,
+    wanted: false,
+    facing: "user",
+    single_camera: false,
+    capture_timer: null,
+    retry_timer: null,
+    retries: 0,
+    frames_sent: 0,
+    fps_since: 0,
+    notice_until: 0,
+    stages: null
+};
+
+function camera_supported() {
+    return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+}
+
+function set_camera_status(text, is_error) {
+    var status = document.getElementById("free_sketch_camera_status");
+    status.textContent = text || "";
+    status.classList.toggle("error", !!is_error);
+}
+
+// A message the fps counter leaves alone for a few seconds.
+function set_camera_notice(text, is_error) {
+    set_camera_status(text, is_error);
+    camera_feed.notice_until = performance.now() + 4000;
+}
+
+function update_camera_buttons() {
+    var button = document.getElementById("free_sketch_camera");
+    button.innerHTML = camera_feed.wanted ? "&#128247; Stop" : "&#128247; Camera";
+    button.classList.toggle("active", camera_feed.wanted);
+    button.setAttribute("aria-pressed", camera_feed.wanted ? "true" : "false");
+    document.getElementById("free_sketch_camera_snapshot").hidden = !camera_feed.stream;
+    document.getElementById("free_sketch_camera_flip").hidden = !camera_feed.stream || camera_feed.single_camera;
+}
+
+function prepare_camera_controls() {
+    var button = document.getElementById("free_sketch_camera");
+    // Plain HTTP cannot open the camera, so there the button goes to the HTTPS page, as the mic does.
+    button.hidden = window.isSecureContext && !camera_supported();
+    button.title = window.isSecureContext ? "Stream your camera onto the sketch" : "Opens the sign's HTTPS page, where the camera works";
+    update_camera_buttons();
+}
+
+function toggle_camera() {
+    if (!window.isSecureContext) {
+        window.location.href = "https://" + window.location.host + window.location.pathname + window.location.search + window.location.hash;
+    } else if (camera_feed.wanted) {
+        stop_camera("Camera stopped. Draw over the frame, or Undo to get your sketch back.");
+    } else {
+        start_camera();
+    }
+}
+
+function camera_error_message(err) {
+    if (err && err.name === "NotAllowedError") {
+        return "Camera permission was denied. Allow the camera for this site in the browser's settings.";
+    }
+    if (err && (err.name === "NotFoundError" || err.name === "OverconstrainedError")) {
+        return "No camera was found.";
+    }
+    if (err && err.name === "NotReadableError") {
+        return "The camera is in use by another app.";
+    }
+    return "Camera failed: " + (err && err.message ? err.message : err);
+}
+
+async function open_camera_stream() {
+    var stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: camera_feed.facing }, width: { ideal: 640 }, height: { ideal: 480 } }
+    });
+    if (!camera_feed.wanted) {
+        // Stopped while the permission prompt was open.
+        stream.getTracks().forEach(function (track) { track.stop(); });
+        return;
+    }
+    if (camera_feed.stream) {
+        camera_feed.stream.getTracks().forEach(function (track) { track.stop(); });
+    }
+    camera_feed.stream = stream;
+    var video = document.getElementById("camera_video");
+    video.srcObject = stream;
+    await video.play();
+    update_camera_flip_button();
+}
+
+async function start_camera() {
+    if (!camera_supported() || camera_feed.wanted) {
+        return;
+    }
+    camera_feed.wanted = true;
+    camera_feed.retries = 0;
+    stop_free_sketch_drawing();
+    clear_free_sketch_hover();
+    update_camera_buttons();
+    set_camera_status("Opening the camera…");
+    try {
+        await open_camera_stream();
+    } catch (err) {
+        stop_camera(camera_error_message(err), true);
+        return;
+    }
+    if (!camera_feed.wanted) {
+        return;
+    }
+    // Undo after the camera brings back the sketch from before it.
+    save_free_sketch_undo_state();
+    update_camera_buttons();
+    connect_camera_socket();
+    camera_feed.fps_since = performance.now();
+    camera_feed.frames_sent = 0;
+    capture_camera_frame();
+}
+
+function stop_camera(status, is_error) {
+    camera_feed.wanted = false;
+    clearTimeout(camera_feed.capture_timer);
+    clearTimeout(camera_feed.retry_timer);
+    camera_feed.capture_timer = null;
+    camera_feed.retry_timer = null;
+    if (camera_feed.socket) {
+        var socket = camera_feed.socket;
+        camera_feed.socket = null;
+        socket.close(1000);
+    }
+    if (camera_feed.stream) {
+        camera_feed.stream.getTracks().forEach(function (track) { track.stop(); });
+        camera_feed.stream = null;
+    }
+    document.getElementById("camera_video").srcObject = null;
+    update_camera_buttons();
+    set_camera_status(status, is_error);
+}
+
+// Undo, Clear and loading a saved sketch replace the whole sketch, so the camera must not cover it again.
+function stop_camera_for_edit() {
+    if (camera_feed.wanted) {
+        stop_camera("");
+    }
+}
+
+function connect_camera_socket() {
+    var url = new URL("api/camera/stream", window.location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    var socket = new WebSocket(url.href);
+    socket.binaryType = "arraybuffer";
+    camera_feed.socket = socket;
+    set_camera_status("Connecting to the sign…");
+
+    socket.onopen = function () {
+        camera_feed.retries = 0;
+        set_camera_status("Streaming to the sign");
+    };
+    socket.onclose = function (event) {
+        if (camera_feed.socket !== socket) {
+            return;
+        }
+        camera_feed.socket = null;
+        if (event.code === CAMERA_CLOSE_TAKEN_OVER) {
+            stop_camera("Another device took over the camera.", true);
+        } else if (event.code === CAMERA_CLOSE_NOT_SKETCH) {
+            stop_camera("The sign left Free Sketch.");
+        } else if (camera_feed.wanted && camera_feed.retries < CAMERA_MAX_RETRIES) {
+            camera_feed.retries += 1;
+            set_camera_status("Lost the sign, reconnecting…");
+            camera_feed.retry_timer = setTimeout(connect_camera_socket, 1000 * camera_feed.retries);
+        } else if (camera_feed.wanted) {
+            stop_camera("Could not reach the sign's camera stream.", true);
+        }
+    };
+}
+
+function camera_stages() {
+    if (!camera_feed.stages) {
+        // Halving in steps keeps detail from shimmering, which one big bilinear downscale does.
+        var sizes = [[512, 128], [256, 64]];
+        camera_feed.stages = sizes.map(function (size) {
+            var canvas = document.createElement("canvas");
+            canvas.width = size[0];
+            canvas.height = size[1];
+            var ctx = canvas.getContext("2d");
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = "high";
+            return { canvas: canvas, ctx: ctx };
+        });
+    }
+    return camera_feed.stages;
+}
+
+function capture_camera_frame() {
+    if (!camera_feed.wanted) {
+        return;
+    }
+    camera_feed.capture_timer = setTimeout(capture_camera_frame, 1000 / CAMERA_FPS);
+
+    var video = document.getElementById("camera_video");
+    var socket = camera_feed.socket;
+    var vw = video.videoWidth;
+    var vh = video.videoHeight;
+    // Skip a frame rather than queue it, so the sign always gets the newest one.
+    if (video.readyState < 2 || !vw || !vh || !socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount !== 0) {
+        return;
+    }
+
+    var canvas = document.getElementById("free_sketch_canvas");
+    var width = canvas.width;
+    var height = canvas.height;
+
+    // Crop the centered strip with the panel's 4:1 shape.
+    var target = width / height;
+    var sx = 0, sy = 0, sw = vw, sh = vh;
+    if (vw / vh > target) {
+        sw = vh * target;
+        sx = (vw - sw) / 2;
+    } else {
+        sh = vw / target;
+        sy = (vh - sh) / 2;
+    }
+
+    var stages = camera_stages();
+    var first = stages[0];
+    first.ctx.save();
+    if (camera_feed.facing === "user") {
+        // Mirror the front camera, like every selfie view.
+        first.ctx.setTransform(-1, 0, 0, 1, first.canvas.width, 0);
+    }
+    first.ctx.drawImage(video, sx, sy, sw, sh, 0, 0, first.canvas.width, first.canvas.height);
+    first.ctx.restore();
+    for (var i = 1; i < stages.length; i++) {
+        stages[i].ctx.drawImage(stages[i - 1].canvas, 0, 0, stages[i].canvas.width, stages[i].canvas.height);
+    }
+
+    var ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(stages[stages.length - 1].canvas, 0, 0, width, height);
+    // The drawing tools rely on unsmoothed pixels.
+    ctx.imageSmoothingEnabled = false;
+
+    var rgba = ctx.getImageData(0, 0, width, height).data;
+    var rgb = new Uint8Array(width * height * 3);
+    for (var p = 0, q = 0; p < rgba.length; p += 4, q += 3) {
+        rgb[q] = rgba[p];
+        rgb[q + 1] = rgba[p + 1];
+        rgb[q + 2] = rgba[p + 2];
+    }
+    socket.send(rgb.buffer);
+    camera_feed.frames_sent += 1;
+
+    var now = performance.now();
+    if (now - camera_feed.fps_since >= 1000) {
+        if (now >= camera_feed.notice_until) {
+            var fps = Math.round(camera_feed.frames_sent * 1000 / (now - camera_feed.fps_since));
+            set_camera_status("Streaming to the sign · " + fps + " fps");
+        }
+        camera_feed.frames_sent = 0;
+        camera_feed.fps_since = now;
+    }
+}
+
+async function flip_camera() {
+    camera_feed.facing = camera_feed.facing === "user" ? "environment" : "user";
+    if (!camera_feed.stream) {
+        return;
+    }
+    try {
+        await open_camera_stream();
+    } catch (err) {
+        stop_camera(camera_error_message(err), true);
+    }
+}
+
+// Hides Flip on a device with one camera. The device list is only complete after permission.
+function update_camera_flip_button() {
+    navigator.mediaDevices.enumerateDevices()
+        .then(function (devices) {
+            camera_feed.single_camera = devices.filter(function (device) { return device.kind === "videoinput"; }).length < 2;
+            update_camera_buttons();
+        })
+        .catch(function () { });
+}
+
+function camera_snapshot() {
+    post_json_endpoint("/free_sketch/save", {}, function (body) {
+        set_camera_notice("Saved " + body.filename);
+        load_free_sketch_gallery();
+    });
+}
+
+// Phones stop the camera in the background anyway; stopping here also releases the sign for another device.
+document.addEventListener("visibilitychange", function () {
+    if (document.hidden && camera_feed.wanted) {
+        stop_camera("Camera paused while this page was in the background.");
+    }
+});
 
 function get_audio_support() {
     call_endpoint("/is_audio_supported", function (value) {

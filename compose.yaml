@@ -1,6 +1,7 @@
 services:
   planesign:
-    image: ghcr.io/dmod/planesign:latest
+    # Set PLANESIGN_IMAGE on the command line to run a local test build; never in a .env file (see docker.instructions.md).
+    image: ${PLANESIGN_IMAGE:-ghcr.io/dmod/planesign:latest}
     container_name: PlaneSignRuntime
     restart: unless-stopped
     stop_grace_period: 90s

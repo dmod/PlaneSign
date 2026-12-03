@@ -584,7 +584,14 @@
         <button type="button" id="free_sketch_undo" class="free_sketch_control_button" onclick="undo_free_sketch()" disabled>Undo</button>
         <button type="button" class="free_sketch_control_button" onclick="clear_free_sketch()">Clear</button>
         <button type="button" class="free_sketch_control_button" onclick="save_free_sketch()">Save</button>
+
+        <!-- Camera: streams the phone's camera onto the sketch -->
+        <button type="button" id="free_sketch_camera" class="free_sketch_control_button" onclick="toggle_camera()" aria-pressed="false" hidden>&#128247; Camera</button>
+        <button type="button" id="free_sketch_camera_flip" class="free_sketch_control_button" onclick="flip_camera()" hidden>&#128260; Flip</button>
+        <button type="button" id="free_sketch_camera_snapshot" class="free_sketch_control_button" onclick="camera_snapshot()" hidden>&#128248; Snapshot</button>
       </div>
+      <p id="free_sketch_camera_status" class="free_sketch_camera_status" role="status"></p>
+      <video id="camera_video" class="camera_video" playsinline muted autoplay></video>
       <div id="free_sketch_gallery" class="free_sketch_gallery"></div>
     </div>
   </div>
