@@ -70,3 +70,81 @@
 	margin: 21px;
 	fill: #1E2D70;
 }
+/* .box4's side margins would leave a phone too narrow for both buttons. */
+#mic_button {
+	margin-left: 0;
+	margin-right: 0;
+}
+
+.mic_controls {
+	display: flex;
+	justify-content: space-evenly;
+	align-items: flex-start;
+}
+
+/* The record button's circles are absolutely positioned around this box's center; match the Live button's height so the two line up. */
+#record_button {
+	height: 120px;
+}
+
+.live_object {
+	display: flex;
+	flex: 0 1 100%;
+	flex-direction: column;
+	align-items: center;
+	gap: 10px;
+}
+
+.live_button {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	gap: 2px;
+	width: 120px;
+	height: 120px;
+	padding: 0;
+	border: 6px solid #D32F2F;
+	border-radius: 50%;
+	background: #FFF;
+	color: #D32F2F;
+	box-shadow: 0px 0px 40px rgba(211, 47, 47, 0.35);
+	font: 700 20px "Roboto", Arial;
+	letter-spacing: 3px;
+	cursor: pointer;
+	-webkit-touch-callout: none;
+}
+
+.live_icon {
+	height: 44px;
+	fill: currentColor;
+}
+
+.live_button[data-state="connecting"] {
+	background: #FFE0B2;
+}
+
+.live_button[data-state="live"] {
+	background: #D32F2F;
+	color: #FFF;
+	animation: live_glow 1s ease-in-out infinite;
+}
+
+@keyframes live_glow {
+	0%, 100% {
+		box-shadow: 0px 0px 20px rgba(211, 47, 47, 0.5);
+	}
+
+	50% {
+		box-shadow: 0px 0px 60px rgba(211, 47, 47, 0.95);
+	}
+}
+
+.live_status {
+	max-width: 180px;
+	min-height: 2.4em;
+	margin: 0;
+	color: #444;
+	font-size: 14px;
+	text-align: center;
+}

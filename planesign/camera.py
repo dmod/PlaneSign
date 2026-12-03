@@ -1,21 +1,18 @@
 """Free Sketch's camera: live video from a phone, shrunk to 128x32 in the browser and streamed to the sign.
 
 The web UI sends each frame as one binary WebSocket message of raw RGB bytes. nginx proxies
-/api/camera/stream to serve_camera_stream(), which runs in the API process and writes each frame into
+/api/camera/stream to stream_server.py in the API process, and handle_stream() writes each frame into
 Free Sketch's pixel buffer, so the FREE_SKETCH handler shows it and the last frame stays on the sketch
 when the camera stops.
 """
 
-import http
 import logging
 import threading
 import time
-from urllib.parse import urlsplit
 
 import shared_config
 from modes import DisplayMode
 from websockets.exceptions import ConnectionClosed
-from websockets.sync.server import serve
 
 FRAME_BYTES = 128 * 32 * 3
 
@@ -34,22 +31,6 @@ def in_sketch_mode():
     return shared_config.shared_mode.value == DisplayMode.FREE_SKETCH.value
 
 
-def _hostname(value):
-    try:
-        return urlsplit(value if "//" in value else "//" + value).hostname
-    except ValueError:
-        return None
-
-
-def _check_origin(connection, request):
-    # Browsers send Origin on every WebSocket, so this stops other websites from streaming to the sign.
-    # nginx forwards $host, which has no port, so compare hostnames only.
-    origin = request.headers.get("Origin")
-    if origin is not None and _hostname(origin) != _hostname(request.headers.get("Host", "")):
-        return connection.respond(http.HTTPStatus.FORBIDDEN, "Cross-origin camera streams are not allowed\n")
-    return None
-
-
 def _wait_for_sketch_mode(websocket):
     """Whether the sign is in FREE_SKETCH, waiting up to MODE_GRACE_SECONDS for it."""
     deadline = time.monotonic() + MODE_GRACE_SECONDS
@@ -62,7 +43,7 @@ def _wait_for_sketch_mode(websocket):
     return in_sketch_mode()
 
 
-def _handle_stream(websocket):
+def handle_stream(websocket):
     global _active
 
     # remote_address raises once the socket is closed, so keep it for the log lines.
@@ -106,12 +87,3 @@ def _handle_stream(websocket):
             if _active is websocket:
                 _active = None
                 logging.info("Camera stream from %s ended", peer)
-
-
-def serve_camera_stream():
-    """Start the camera's WebSocket server on a daemon thread and return it; call shutdown() to stop it."""
-    # Only nginx connects: a page loaded over HTTPS may only open wss:// on its own origin.
-    server = serve(_handle_stream, "127.0.0.1", shared_config.camera_port, process_request=_check_origin, compression=None, max_size=FRAME_BYTES, max_queue=2)
-    threading.Thread(target=server.serve_forever, name="CameraStream", daemon=True).start()
-    logging.info(f"Camera stream listening on 127.0.0.1:{shared_config.camera_port}")
-    return server

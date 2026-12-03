@@ -20,7 +20,7 @@ def parse_args():
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="override a config value for this run without changing the config file; repeatable")
     parser.add_argument("--api-port", type=int, metavar="PORT", help="port for the Flask API (default 5055)")
     parser.add_argument("--ws-port", type=int, metavar="PORT", help="port for the --web frame stream and frame capture (default 5056)")
-    parser.add_argument("--camera-port", type=int, metavar="PORT", help="port for Free Sketch's camera WebSocket, on 127.0.0.1 behind nginx (default 5057)")
+    parser.add_argument("--camera-port", type=int, metavar="PORT", help="port for the camera and live mic WebSockets, on 127.0.0.1 behind nginx (default 5057)")
     args = parser.parse_args()
 
     from modes import DisplayMode

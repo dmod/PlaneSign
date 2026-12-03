@@ -6,16 +6,17 @@ import math
 import os
 import random
 import re
+import signal
 import subprocess
 import tempfile
 import threading
 import wave
 from datetime import datetime
 
-import camera
 import flagquiz
 import games
 import lightning
+import mic_stream
 import mlb
 import network
 import nfl
@@ -26,6 +27,7 @@ import psclock
 import radio
 import shared_config
 import space
+import stream_server
 import utilities
 from finance import get_tickers
 from flask import Flask, jsonify, request, send_from_directory
@@ -1019,8 +1021,10 @@ def _wait_for_sound(process, sound_id):
     try:
         returncode = process.wait()
     finally:
-        utilities.release_speaker()
-    if returncode != 0:
+        mic_stream.finish_clip(process)
+    if returncode == -signal.SIGKILL:
+        logging.info("Sound %s was cut off by a live mic talk", sound_id)
+    elif returncode != 0:
         logging.error("Sound playback failed for %s (exit code %s)", sound_id, returncode)
 
 
@@ -1097,17 +1101,23 @@ def play_mic_audio():
         with tempfile.NamedTemporaryFile(prefix="planesign-mic-", suffix=".wav") as f:
             f.write(request_data)
             f.flush()
-            utilities.claim_speaker()
+            process = mic_stream.start_clip(["/usr/bin/aplay", "--quiet", "-D", utilities.get_audio_playback_device(), f.name], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
             try:
-                subprocess.run(["/usr/bin/aplay", "--quiet", "-D", utilities.get_audio_playback_device(), f.name], capture_output=True, text=True, check=True, timeout=duration + 10)
+                _, stderr = process.communicate(timeout=duration + 10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
             finally:
-                utilities.release_speaker()
-    except subprocess.CalledProcessError as exc:
-        logging.error("Microphone playback failed: %s", exc.stderr)
-        return jsonify({"ok": False, "error": "Could not play microphone audio on the sign"}), 500
+                mic_stream.finish_clip(process)
     except (OSError, subprocess.TimeoutExpired):
         logging.exception("Could not run microphone playback")
         return jsonify({"ok": False, "error": "Microphone playback is unavailable or timed out"}), 503
+    if process.returncode == -signal.SIGKILL:
+        return jsonify({"ok": False, "error": "A live mic talk cut off the recording"}), 409
+    if process.returncode != 0:
+        logging.error("Microphone playback failed: %s", stderr)
+        return jsonify({"ok": False, "error": "Could not play microphone audio on the sign"}), 500
 
     return jsonify({"ok": True, "playback": "sign"})
 
@@ -1131,11 +1141,9 @@ def play_a_sound(sound_id):
 
     logging.info(f"Playing sound: {sound_id}")
 
-    utilities.claim_speaker()
     try:
-        process = subprocess.Popen(utilities.mp3_playback_command(path))
+        process = mic_stream.start_clip(utilities.mp3_playback_command(path))
     except OSError:
-        utilities.release_speaker()
         logging.exception("Could not start sound playback")
         return jsonify({"ok": False, "error": "Sound playback is unavailable"}), 503
     threading.Thread(target=_wait_for_sound, args=(process, sound_id), daemon=True).start()
@@ -1238,8 +1246,6 @@ def get_device_info():
 
 
 def api_server():
-    import signal
-
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
     app_server = make_server("0.0.0.0", shared_config.api_port, app, threaded=True)
@@ -1247,15 +1253,15 @@ def api_server():
     server_thread.start()
 
     try:
-        camera_server = camera.serve_camera_stream()
+        streams = stream_server.serve_streams()
     except OSError as error:
-        camera_server = None
-        logging.error(f"Free Sketch's camera stream could not listen on port {shared_config.camera_port}: {error}")
+        streams = None
+        logging.error(f"The camera and live mic streams could not listen on port {shared_config.camera_port}: {error}")
 
     shared_config.shared_shutdown_event.wait()
 
     logging.info("API server shutting down...")
-    if camera_server is not None:
-        camera_server.shutdown()
+    if streams is not None:
+        streams.shutdown()
     app_server.shutdown()
     app_server.server_close()

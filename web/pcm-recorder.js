@@ -66,3 +66,49 @@ class PcmRecorderProcessor extends AudioWorkletProcessor {
 }
 
 registerProcessor("planesign-pcm-recorder", PcmRecorderProcessor);
+
+// The Live button's capture: mono 16-bit PCM in fixed chunks, posted as they fill.
+class PcmStreamerProcessor extends AudioWorkletProcessor {
+    constructor() {
+        super();
+        this.streaming = false;
+        this.port.onmessage = ({ data }) => {
+            if (data.type === "start") {
+                this.frames = data.frames;
+                this.startChunk();
+                this.streaming = true;
+            } else if (data.type === "stop") {
+                this.streaming = false;
+            }
+        };
+    }
+
+    startChunk() {
+        this.buffer = new ArrayBuffer(this.frames * 2);
+        this.view = new DataView(this.buffer);
+        this.offset = 0;
+    }
+
+    process(inputs) {
+        const input = inputs[0];
+        if (!this.streaming || !input.length) {
+            return true;
+        }
+        for (let frame = 0; frame < input[0].length; frame++) {
+            let sum = 0;
+            for (let channel = 0; channel < input.length; channel++) {
+                sum += input[channel][frame];
+            }
+            const sample = Math.max(-1, Math.min(1, sum / input.length));
+            this.view.setInt16(this.offset, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
+            this.offset += 2;
+            if (this.offset === this.buffer.byteLength) {
+                this.port.postMessage(this.buffer, [this.buffer]);
+                this.startChunk();
+            }
+        }
+        return true;
+    }
+}
+
+registerProcessor("planesign-pcm-streamer", PcmStreamerProcessor);

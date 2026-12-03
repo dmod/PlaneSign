@@ -295,7 +295,7 @@ window.onload = function () {
     setup_free_sketch();
     setup_flagquiz_drawing();
 
-    recordButton = document.getElementById('mic_button');
+    recordButton = document.getElementById('record_button');
 
     document.getElementById("config").onsubmit = function (e) {
         e.preventDefault();
@@ -448,65 +448,17 @@ function report_audio_error(err) {
     alert("Audio failed: " + err.message);
 }
 
-async function create_microphone_recorder(stream) {
+// One AudioContext and mic source feed both the record button and the Live button.
+async function open_microphone(stream) {
     var context;
     try {
         context = new AudioContext();
         await context.audioWorklet.addModule("pcm-recorder.js");
-        var node = new AudioWorkletNode(context, "planesign-pcm-recorder");
         var source = context.createMediaStreamSource(stream);
-        source.connect(node);
-        // The processor leaves its output silent; connecting it keeps capture running.
-        node.connect(context.destination);
-        var chunks = [];
-        var recording = {
-            state: "inactive",
-            start: function () {
-                chunks = [];
-                recording.state = "recording";
-                node.port.postMessage({ type: "start", maxBytes: MAX_MIC_AUDIO_BYTES });
-                context.resume().catch(fail);
-            },
-            stop: function () {
-                recording.state = "stopping";
-                node.port.postMessage({ type: "stop" });
-            }
+        return {
+            recorder: create_microphone_recorder(context, source, stream),
+            live: create_live_talker(context, source, stream)
         };
-        function fail(err) {
-            node.port.postMessage({ type: "cancel" });
-            chunks = [];
-            recording.state = "inactive";
-            document.getElementById("mic-icon").style.fill = "#1E2D70";
-            report_audio_error(err);
-        }
-        node.onprocessorerror = function () {
-            fail(new Error("Microphone processing failed. Reload the page to try again."));
-            recording.state = "unavailable";
-        };
-        stream.getAudioTracks().forEach(function (track) {
-            track.addEventListener("ended", function () {
-                fail(new Error("The microphone was disconnected. Reload the page to reconnect."));
-                recording.state = "unavailable";
-            });
-        });
-        node.port.onmessage = function (event) {
-            var data = event.data;
-            if (data.type === "data") {
-                chunks.push(data.buffer);
-            } else if (data.type === "stop") {
-                recording.state = "inactive";
-                try {
-                    var wav = encode_recording_wav(chunks, data.sampleRate, data.channels);
-                    chunks = [];
-                    on_recording_ready(wav);
-                } catch (err) {
-                    fail(err);
-                }
-            } else if (data.type === "error") {
-                fail(new Error(data.message));
-            }
-        };
-        return recording;
     } catch (err) {
         stream.getTracks().forEach(function (track) { track.stop(); });
         if (context) {
@@ -514,6 +466,210 @@ async function create_microphone_recorder(stream) {
         }
         throw err;
     }
+}
+
+function create_microphone_recorder(context, source, stream) {
+    var node = new AudioWorkletNode(context, "planesign-pcm-recorder");
+    source.connect(node);
+    // The processor leaves its output silent; connecting it keeps capture running.
+    node.connect(context.destination);
+    var chunks = [];
+    var recording = {
+        state: "inactive",
+        start: function () {
+            chunks = [];
+            recording.state = "recording";
+            node.port.postMessage({ type: "start", maxBytes: MAX_MIC_AUDIO_BYTES });
+            context.resume().catch(fail);
+        },
+        stop: function () {
+            recording.state = "stopping";
+            node.port.postMessage({ type: "stop" });
+        }
+    };
+    function fail(err) {
+        node.port.postMessage({ type: "cancel" });
+        chunks = [];
+        recording.state = "inactive";
+        document.getElementById("mic-icon").style.fill = "#1E2D70";
+        report_audio_error(err);
+    }
+    node.onprocessorerror = function () {
+        fail(new Error("Microphone processing failed. Reload the page to try again."));
+        recording.state = "unavailable";
+    };
+    stream.getAudioTracks().forEach(function (track) {
+        track.addEventListener("ended", function () {
+            fail(new Error("The microphone was disconnected. Reload the page to reconnect."));
+            recording.state = "unavailable";
+        });
+    });
+    node.port.onmessage = function (event) {
+        var data = event.data;
+        if (data.type === "data") {
+            chunks.push(data.buffer);
+        } else if (data.type === "stop") {
+            recording.state = "inactive";
+            try {
+                var wav = encode_recording_wav(chunks, data.sampleRate, data.channels);
+                chunks = [];
+                on_recording_ready(wav);
+            } catch (err) {
+                fail(err);
+            }
+        } else if (data.type === "error") {
+            fail(new Error(data.message));
+        }
+    };
+    return recording;
+}
+
+var LIVE_CHUNK_SECONDS = 0.02;
+// Audio the socket may hold while Wi-Fi stalls; past this the page drops chunks instead of sending stale audio.
+var LIVE_MAX_BUFFERED_SECONDS = 0.25;
+var LIVE_READY = "Hold to talk live";
+
+// The Live button: push-to-talk audio streamed to the sign's speaker (planesign/mic_stream.py).
+function create_live_talker(context, source, stream) {
+    var node = new AudioWorkletNode(context, "planesign-pcm-streamer");
+    source.connect(node);
+    // The processor's output is silent; connecting it keeps capture running.
+    node.connect(context.destination);
+    var button = document.getElementById("live_button");
+    var status = document.getElementById("live_status");
+    var maxBuffered = Math.round(context.sampleRate * LIVE_MAX_BUFFERED_SECONDS) * 2;
+    var socket = null;
+    var opening = null;
+    var talk_id = 0;
+    var held = false;
+    var streaming = false;
+    var unavailable = false;
+
+    function show(state, text) {
+        button.dataset.state = state;
+        status.textContent = text;
+    }
+
+    function connect() {
+        if (socket) {
+            return Promise.resolve(socket);
+        }
+        if (!opening) {
+            opening = new Promise(function (resolve, reject) {
+                var url = new URL("api/mic/stream", window.location.href);
+                url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+                var ws = new WebSocket(url.href);
+                ws.binaryType = "arraybuffer";
+                ws.onopen = function () {
+                    opening = null;
+                    socket = ws;
+                    resolve(ws);
+                };
+                ws.onmessage = on_message;
+                ws.onclose = function (event) {
+                    opening = null;
+                    reject(new Error("closed"));
+                    if (socket !== ws) {
+                        return;
+                    }
+                    socket = null;
+                    if (held) {
+                        end(event.code === 1001 ? "The sign is restarting." : "Lost the connection to the sign.");
+                    }
+                };
+            });
+        }
+        return opening;
+    }
+
+    function on_message(event) {
+        var message;
+        try {
+            message = JSON.parse(event.data);
+        } catch (err) {
+            return;
+        }
+        if (message.id !== talk_id) {
+            return;
+        }
+        if (message.type === "live" && held) {
+            show("live", message.playback === "sign" ? "On air" : "On air (the emulator plays nothing)");
+        } else if (message.type === "ended") {
+            end(message.message);
+        }
+    }
+
+    function end(text) {
+        held = false;
+        streaming = false;
+        node.port.postMessage({ type: "stop" });
+        show("idle", text);
+    }
+
+    async function press(event) {
+        if (event.button !== 0 || held || unavailable) {
+            return;
+        }
+        button.setPointerCapture(event.pointerId);
+        held = true;
+        var id = ++talk_id;
+        // Resume inside the gesture: browsers keep an AudioContext created without one suspended.
+        context.resume().catch(function () {});
+        show("connecting", "Connecting…");
+        var ws;
+        try {
+            ws = await connect();
+        } catch (err) {
+            if (held && id === talk_id) {
+                end("Could not connect to the sign.");
+            }
+            return;
+        }
+        if (!held || id !== talk_id) {
+            return;
+        }
+        ws.send(JSON.stringify({ type: "start", id: id, rate: context.sampleRate }));
+        streaming = true;
+        node.port.postMessage({ type: "start", frames: Math.round(context.sampleRate * LIVE_CHUNK_SECONDS) });
+    }
+
+    function release() {
+        if (!held) {
+            return;
+        }
+        held = false;
+        node.port.postMessage({ type: "stop" });
+        if (streaming && socket) {
+            socket.send(JSON.stringify({ type: "stop", id: talk_id }));
+        }
+        streaming = false;
+        show("idle", LIVE_READY);
+    }
+
+    node.port.onmessage = function (event) {
+        if (streaming && socket && socket.bufferedAmount <= maxBuffered) {
+            socket.send(event.data);
+        }
+    };
+    node.onprocessorerror = function () {
+        unavailable = true;
+        end("Microphone processing failed. Reload the page to try again.");
+    };
+    stream.getAudioTracks().forEach(function (track) {
+        track.addEventListener("ended", function () {
+            unavailable = true;
+            end("The microphone was disconnected. Reload the page to reconnect.");
+        });
+    });
+
+    button.style.touchAction = "none";
+    button.addEventListener("pointerdown", press);
+    button.addEventListener("pointerup", release);
+    button.addEventListener("pointercancel", release);
+    button.addEventListener("lostpointercapture", release);
+    button.addEventListener("contextmenu", function (event) { event.preventDefault(); });
+    window.addEventListener("blur", release);
+    show("idle", LIVE_READY);
 }
 
 function start_recording(event) {
@@ -3778,7 +3934,7 @@ function get_audio_support() {
                     audio: true
                 })
                     .then(async function (stream) {
-                        recorder = await create_microphone_recorder(stream);
+                        recorder = (await open_microphone(stream)).recorder;
                         recordButton.style.touchAction = "none";
                         recordButton.addEventListener("pointerdown", start_recording);
                         recordButton.addEventListener("pointerup", stop_recording);
