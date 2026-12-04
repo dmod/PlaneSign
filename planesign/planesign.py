@@ -5,6 +5,7 @@ import time
 import network
 import shared_config
 import utilities
+import wifi_setup
 from modes import DisplayMode
 from rgbmatrix import RGBMatrix, RGBMatrixOptions, graphics
 
@@ -36,6 +37,8 @@ class PlaneSign:
 
         self.defined_mode_handlers = defined_mode_handlers
         self.current_mode = None
+        self.setup_display = wifi_setup.SetupDisplay()
+        self.showing_setup = False
 
         self.font57 = graphics.Font()
         self.font46 = graphics.Font()
@@ -55,6 +58,22 @@ class PlaneSign:
 
         self.last_brightness = shared_config.shared_current_brightness.value
 
+    def show_wifi_setup(self):
+        state = self.setup_display.read()
+        if not state:
+            return False
+        self.showing_setup = True
+        try:
+            while state and not shared_config.shutdown_requested.value:
+                wifi_setup.draw(self, state)
+                self.wait_loop(0.5)
+                state = self.setup_display.read()
+        finally:
+            self.showing_setup = False
+            self.last_brightness = shared_config.shared_current_brightness.value
+            self.matrix.brightness = self.last_brightness
+        return True
+
     # Call this with a positive value to stay within the loop for that specificed amount of time
     # Call this with -1 to stay in the loop forever or until shared_forced_sign_update is set
     def wait_loop(self, seconds):
@@ -70,7 +89,12 @@ class PlaneSign:
                 forced_breakout = True
                 break
 
+            if self.current_mode is not None and not self.showing_setup and self.show_wifi_setup():
+                forced_breakout = True
+                break
             brightness = shared_config.shared_current_brightness.value
+            if self.showing_setup:
+                brightness = min(45, max(20, brightness))
             if brightness != self.last_brightness:
                 self.matrix.brightness = brightness
                 self.last_brightness = brightness
@@ -97,8 +121,10 @@ class PlaneSign:
             try:
                 display_mode = DisplayMode(shared_config.shared_mode.value)  # Convert int to enum
                 if display_mode in self.defined_mode_handlers:
-                    logging.info(f"Setting mode to {display_mode.name}")
                     self.current_mode = display_mode
+                    if self.show_wifi_setup():
+                        continue
+                    logging.info(f"Setting mode to {display_mode.name}")
                     self.defined_mode_handlers[display_mode](self)
                 else:
                     logging.error(f"Mode {display_mode.name} has no handler defined...")

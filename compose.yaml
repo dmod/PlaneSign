@@ -14,6 +14,8 @@ services:
       - ./sketches:/planesign/sketches
       - ./icons:/planesign/icons
       - ./logs:/planesign/logs
+      # Only QR/display state, never the broker socket or home network credentials.
+      - /run/planesign-onboarding/display:/run/planesign-onboarding/display:ro
       # Log timestamps and the midnight log rotation follow the Pi's timezone instead of UTC.
       - /etc/localtime:/etc/localtime:ro
     # The app's own log is in ./logs; stdout only needs to cover recent history and crashes.

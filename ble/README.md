@@ -51,6 +51,8 @@ notify-capable: see [Read latency and caching](#read-latency-and-caching).
 
 Allows scanning for nearby Wi-Fi networks and configuring credentials.
 
+Joins go through the Pi's `planesign-onboarding.service` over a local Unix socket. It serializes Bluetooth and captive-portal requests and only saves a new profile after the sign connects. Bluetooth does not need the display container or a running hotspot.
+
 | # | Characteristic | UUID | Read | Write | Notify | Description |
 |---|----------------|------|:----:|:-----:|:------:|-------------|
 | 0 | Wi-Fi Scan | `99945678-1234-5678-1234-56789abcdef3` | ✅ | — | ✅ | Up to 10 nearby networks as `SSID\|signal\|encrypted` lines, signal in dBm. Cached for 60 s. |

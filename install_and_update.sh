@@ -63,6 +63,9 @@ PLANESIGN_DIR="${INSTALL_DIR}/PlaneSign"
 cd $PLANESIGN_DIR
 git pull --rebase --autostash https://github.com/dmod/PlaneSign
 
+sudo apt-get install -y network-manager dnsmasq-base nftables python3-qrcode python3-flask python3-waitress || exit 1
+sudo bash onboarding/install.sh "$PLANESIGN_DIR" || exit 1
+
 #Install required junk
 sudo apt -y install llvm-14 llvm14-dev
 sudo -H LLVM_CONFIG=/usr/lib/llvm14/bin/llvm-config pip3 install --break-system-packages llvmlite numba

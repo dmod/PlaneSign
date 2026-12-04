@@ -40,6 +40,8 @@
 
 ### Installation
 
+Install **before** handing over an offline sign: the installer needs internet (Ethernet is fine) to stage the software and host Wi-Fi onboarding service. On Raspberry Pi OS with NetworkManager managing `wlan0`, a provisioned sign that cannot reach a local network displays a QR code for its temporary setup hotspot. Scan it, then use the captive page or `http://10.42.0.1` to enter the home Wi-Fi details. No phone app or internet connection is needed at that point. Set the wireless country for the deployment location in Raspberry Pi Imager so the radio is available on first boot.
+
 #### Docker (recommended)
 
 ```sh

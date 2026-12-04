@@ -263,6 +263,7 @@ main() {
       ca-certificates \
       curl \
       git \
+      network-manager dnsmasq-base nftables python3-qrcode python3-flask python3-waitress \
       python3-dbus
 
   # A single shallow clone supplies both the runtime files and the seed data
@@ -285,10 +286,11 @@ main() {
       -m 755 \
       "$BLE_DIR"
 
-  for file in __init__.py gatt.py planesign_ble.py planesign-ble.service wifi.py; do
+  for file in __init__.py gatt.py planesign_ble.py planesign-ble.service wifi.py onboarding_client.py; do
     install_from_clone "ble/$file" "$BLE_DIR/$file"
   done
 
+  bash "$TEMP_CLONE/onboarding/install.sh" "$TEMP_CLONE"
   install_from_clone sign.conf.sample "$INSTALL_DIR/sign.conf.sample"
   install_from_clone compose.yaml "$COMPOSE_FILE"
 
