@@ -35,11 +35,16 @@ RUN apt update && apt -y install --no-install-recommends \
   && apt clean \
   && rm -rf /var/lib/apt/lists/* /usr/lib/python3.*/test
 
-# Nginx setup comes before the app files so it stays cached across updates. The cache can keep the
-# certificate for a long time, so it gets a long validity; a new key would also void browser exceptions.
+# Nginx setup comes before the app files so it stays cached across updates. Apple platforms refuse a
+# certificate without a SAN, a serverAuth EKU and at most 825 days of validity, with no way to proceed,
+# so iPhones cannot open the HTTPS page. CI passes the year in CERT_YEAR, which reissues the certificate
+# every January, so a cached layer never outlives it.
 ARG PLANESIGN_ROOT=/planesign
+ARG CERT_YEAR
 RUN unlink /etc/nginx/sites-enabled/default \
-  && openssl req -x509 -nodes -days 3650 -newkey rsa:2048 -keyout /etc/ssl/private/planesign-selfsigned.key -out /etc/ssl/certs/planesign-selfsigned.crt -subj "/C=US"
+  && openssl req -x509 -nodes -days 825 -newkey rsa:2048 -keyout /etc/ssl/private/planesign-selfsigned.key -out /etc/ssl/certs/planesign-selfsigned.crt \
+    -subj "/CN=planesign.local" -addext "subjectAltName=DNS:planesign.local,DNS:planesign,DNS:localhost,IP:127.0.0.1" \
+    -addext "basicConstraints=critical,CA:FALSE" -addext "keyUsage=critical,digitalSignature,keyEncipherment" -addext "extendedKeyUsage=serverAuth"
 COPY docker_nginx_planesign.conf /etc/nginx/conf.d/
 RUN sed -i "s|\${PLANESIGN_ROOT}|${PLANESIGN_ROOT}|g" /etc/nginx/conf.d/docker_nginx_planesign.conf
 

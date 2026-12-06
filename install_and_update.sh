@@ -80,8 +80,10 @@ sudo -H pip3 install --upgrade --break-system-packages certifi
 # Update cache
 ./update_static_cache.py
 
-# Create a self-signed cert for HTTPS
-sudo openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout /etc/ssl/private/planesign-selfsigned.key -out /etc/ssl/certs/planesign-selfsigned.crt -subj "/C=US"
+# Create a self-signed cert for HTTPS. iPhones refuse one without a SAN and a serverAuth EKU.
+sudo openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout /etc/ssl/private/planesign-selfsigned.key -out /etc/ssl/certs/planesign-selfsigned.crt \
+  -subj "/CN=planesign.local" -addext "subjectAltName=DNS:planesign.local,DNS:planesign,DNS:localhost,IP:127.0.0.1" \
+  -addext "basicConstraints=critical,CA:FALSE" -addext "keyUsage=critical,digitalSignature,keyEncipherment" -addext "extendedKeyUsage=serverAuth"
 sudo cp self-signed.conf /etc/nginx/snippets/
 
 # Clear out old nginx configurations, install updated config, restart nginx
