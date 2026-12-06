@@ -35,6 +35,7 @@ jobs:
         run: |
           VERSION=$(date +'%Y%m%d').${{ github.run_number }}
           echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "cert_year=$(date +'%Y')" >> $GITHUB_OUTPUT
           echo "Generated version: $VERSION"
 
       - name: Login to GitHub
@@ -66,6 +67,7 @@ jobs:
             ${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:${{ steps.version.outputs.version }}
           build-args: |
             BUILD_VERSION=${{ steps.version.outputs.version }}
+            CERT_YEAR=${{ steps.version.outputs.cert_year }}
 
       - name: Prune old PlaneSign build cache
         if: ${{ always() && steps.buildx.outcome == 'success' }}
