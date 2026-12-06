@@ -3,7 +3,6 @@ import os
 import time
 
 from gatt import run_command
-from onboarding_client import request_setup
 
 logger = logging.getLogger("planesign.ble.wifi")
 
@@ -129,20 +128,39 @@ def scan_wifi():
 
 
 def configure_wifi(credentials):
-    """Wait for the host broker's join result on the BLE worker thread."""
+    """Join the given network, returning a status string. Never raises.
+
+    `nmcli connection up` regularly takes tens of seconds, so this must only be called from
+    a worker thread and never from the BLE main loop.
+    """
     if "|" not in credentials:
         logger.error("WiFi credentials were not in the expected 'SSID|PASSWORD' format")
         return "error: invalid format, expected 'SSID|PASSWORD'"
 
     ssid, password = credentials.split("|", 1)
+    ssid = ssid.strip()
     if not ssid:
         return "error: missing SSID"
-    try:
-        request_setup("ble-join", timeout=100, ssid=ssid, password=password, security="wpa-psk" if password else "open")
-    except OSError as exc:
-        logger.error("Cannot reach the Wi-Fi setup service: %s", exc)
-        return "error: Wi-Fi setup service unavailable"
-    except ValueError as exc:
-        logger.warning("Wi-Fi setup failed: %s", exc)
-        return f"error: {exc}"
+
+    sudo = ["sudo", "-n"] if _needs_sudo() else []
+    logger.info("Configuring WiFi for SSID %r (%s network)", ssid, "secured" if password.strip() else "open")
+
+    # Ignore the result: this only clears a stale profile if one exists.
+    run_command(sudo + ["nmcli", "connection", "delete", ssid], timeout=15, label="nmcli connection delete")
+
+    add_args = ["nmcli", "connection", "add", "type", "wifi", "con-name", ssid, "ifname", WIFI_INTERFACE, "ssid", ssid]
+    if password.strip():
+        add_args += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password]
+    rc, _, _ = run_command(sudo + add_args, timeout=30, label="nmcli connection add")
+    if rc != 0:
+        # nmcli echoes its arguments back on failure, so its stderr must not be logged here.
+        logger.error("Failed to create the WiFi profile for %r (rc=%s)", ssid, rc)
+        return f"error: could not create profile for {ssid}"
+
+    rc, _, stderr = run_command(sudo + ["nmcli", "connection", "up", ssid], timeout=60, label="nmcli connection up")
+    if rc != 0:
+        logger.error("Failed to activate %r: %s", ssid, stderr or "unknown error")
+        return f"error: could not connect to {ssid}"
+
+    logger.info("Successfully configured WiFi network %r", ssid)
     return f"connected: {ssid}"
