@@ -35,10 +35,9 @@ RUN apt update && apt -y install --no-install-recommends \
   && apt clean \
   && rm -rf /var/lib/apt/lists/* /usr/lib/python3.*/test
 
-# Nginx setup comes before the app files so it stays cached across updates. Apple platforms refuse a
-# certificate without a SAN, a serverAuth EKU and at most 825 days of validity, with no way to proceed,
-# so iPhones cannot open the HTTPS page. CI passes the year in CERT_YEAR, which reissues the certificate
-# every January, so a cached layer never outlives it.
+# Nginx setup comes before the app files so it stays cached across updates. Apple platforms reject a
+# certificate without a SAN, a serverAuth EKU or with more than 825 days of validity. CI passes the year in
+# CERT_YEAR, so the first CI build of each year reissues it and a cached layer never outlives it.
 ARG PLANESIGN_ROOT=/planesign
 ARG CERT_YEAR
 RUN unlink /etc/nginx/sites-enabled/default \
