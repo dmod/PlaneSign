@@ -1,5 +1,5 @@
 var global_current_mode;
-var recordButton, recorder;
+var recordButton, recorder, live_talker;
 var MAX_MIC_AUDIO_BYTES = 32 * 1024 * 1024;
 var volume_send_timer = null;
 var outside_status_timer = null;
@@ -528,26 +528,51 @@ var LIVE_CHUNK_SECONDS = 0.02;
 // Audio the socket may hold while Wi-Fi stalls; past this the page drops chunks instead of sending stale audio.
 var LIVE_MAX_BUFFERED_SECONDS = 0.25;
 var LIVE_READY = "Hold to talk live";
+// Every Live button shares one talk, so Free Sketch's can talk while its camera streams. ready is the idle status.
+// A toggle button talks from one tap to the next instead of while held, leaving the hand free to aim the camera.
+var LIVE_CONTROLS = [
+    { button: "live_button", status: "live_status", ready: LIVE_READY, toggle: false },
+    { button: "free_sketch_live", status: "free_sketch_live_status", ready: "", toggle: true }
+];
 
-// The Live button: push-to-talk audio streamed to the sign's speaker (planesign/mic_stream.py).
+function secure_page_url() {
+    return "https://" + window.location.host + window.location.pathname + window.location.search + window.location.hash;
+}
+
+// The Live buttons: audio streamed to the sign's speaker (planesign/mic_stream.py) while held or toggled on.
+// Returns { stop_toggled }, which ends a talk started by a toggle button.
 function create_live_talker(context, source, stream) {
     var node = new AudioWorkletNode(context, "planesign-pcm-streamer");
     source.connect(node);
     // The processor's output is silent; connecting it keeps capture running.
     node.connect(context.destination);
-    var button = document.getElementById("live_button");
-    var status = document.getElementById("live_status");
+    var controls = LIVE_CONTROLS.map(function (control) {
+        return {
+            button: document.getElementById(control.button),
+            status: document.getElementById(control.status),
+            ready: control.ready,
+            toggle: control.toggle
+        };
+    });
     var maxBuffered = Math.round(context.sampleRate * LIVE_MAX_BUFFERED_SECONDS) * 2;
     var socket = null;
     var opening = null;
     var talk_id = 0;
     var held = false;
+    var active = null;  // the control that started the talk
     var streaming = false;
     var unavailable = false;
 
+    // A null text shows each control's own idle status.
     function show(state, text) {
-        button.dataset.state = state;
-        status.textContent = text;
+        controls.forEach(function (control) {
+            control.button.dataset.state = state;
+            control.status.textContent = text === null ? control.ready : text;
+            if (control.toggle) {
+                control.button.textContent = state === "idle" ? "🎤 Live" : "🎤 Stop Live";
+                control.button.setAttribute("aria-pressed", state === "idle" ? "false" : "true");
+            }
+        });
     }
 
     function connect() {
@@ -606,12 +631,9 @@ function create_live_talker(context, source, stream) {
         show("idle", text);
     }
 
-    async function press(event) {
-        if (event.button !== 0 || held || unavailable) {
-            return;
-        }
-        button.setPointerCapture(event.pointerId);
+    async function start(control) {
         held = true;
+        active = control;
         var id = ++talk_id;
         // Resume inside the gesture: browsers keep an AudioContext created without one suspended.
         context.resume().catch(function () {});
@@ -643,7 +665,38 @@ function create_live_talker(context, source, stream) {
             socket.send(JSON.stringify({ type: "stop", id: talk_id }));
         }
         streaming = false;
-        show("idle", LIVE_READY);
+        show("idle", null);
+    }
+
+    function wire_hold(control) {
+        var button = control.button;
+        function let_go() {
+            if (active === control) {
+                release();
+            }
+        }
+        button.style.touchAction = "none";
+        button.addEventListener("pointerdown", function (event) {
+            if (event.button !== 0 || held || unavailable) {
+                return;
+            }
+            button.setPointerCapture(event.pointerId);
+            start(control);
+        });
+        button.addEventListener("pointerup", let_go);
+        button.addEventListener("pointercancel", let_go);
+        button.addEventListener("lostpointercapture", let_go);
+        button.addEventListener("contextmenu", function (event) { event.preventDefault(); });
+    }
+
+    function wire_toggle(control) {
+        control.button.addEventListener("click", function () {
+            if (held) {
+                release();
+            } else if (!unavailable) {
+                start(control);
+            }
+        });
     }
 
     node.port.onmessage = function (event) {
@@ -662,14 +715,19 @@ function create_live_talker(context, source, stream) {
         });
     });
 
-    button.style.touchAction = "none";
-    button.addEventListener("pointerdown", press);
-    button.addEventListener("pointerup", release);
-    button.addEventListener("pointercancel", release);
-    button.addEventListener("lostpointercapture", release);
-    button.addEventListener("contextmenu", function (event) { event.preventDefault(); });
+    controls.forEach(function (control) {
+        (control.toggle ? wire_toggle : wire_hold)(control);
+        control.button.hidden = false;
+    });
     window.addEventListener("blur", release);
-    show("idle", LIVE_READY);
+    show("idle", null);
+    return {
+        stop_toggled: function () {
+            if (held && active.toggle) {
+                release();
+            }
+        }
+    };
 }
 
 function start_recording(event) {
@@ -1942,6 +2000,10 @@ function close_free_sketch_modal() {
     }
     if (camera_feed.wanted) {
         stop_camera("");
+    }
+    // A talk toggled on here has no off switch once the modal is closed.
+    if (live_talker) {
+        live_talker.stop_toggled();
     }
     exit_free_sketch_fullscreen();
     modal.hidden = true;
@@ -3638,7 +3700,7 @@ function prepare_camera_controls() {
 
 function toggle_camera() {
     if (!window.isSecureContext) {
-        window.location.href = "https://" + window.location.host + window.location.pathname + window.location.search + window.location.hash;
+        window.location.href = secure_page_url();
     } else if (camera_feed.wanted) {
         stop_camera("Camera stopped. Draw over the frame, or Undo to get your sketch back.");
     } else {
@@ -3899,6 +3961,12 @@ function get_audio_support() {
             populate_soundboard();
 
             if (window.location.protocol === 'http:') {
+                // Like Camera, Free Sketch's Live button goes to the HTTPS page, where the mic works.
+                var sketchLive = document.getElementById("free_sketch_live");
+                sketchLive.hidden = false;
+                sketchLive.title = "Opens the sign's HTTPS page, where the mic works";
+                sketchLive.addEventListener("click", function () { window.location.href = secure_page_url(); });
+
                 // Mic recording requires HTTPS — replace mic button with link
                 var micBtn = document.getElementById("mic_button");
 
@@ -3909,7 +3977,7 @@ function get_audio_support() {
                 wrapper.style.alignItems = "center";
 
                 var enableBtn = document.createElement("a");
-                enableBtn.href = "https://" + window.location.host + window.location.pathname + window.location.search + window.location.hash;
+                enableBtn.href = secure_page_url();
                 enableBtn.textContent = "Enable Mic";
                 enableBtn.style.display = "flex";
                 enableBtn.style.justifyContent = "center";
@@ -3934,7 +4002,9 @@ function get_audio_support() {
                     audio: true
                 })
                     .then(async function (stream) {
-                        recorder = (await open_microphone(stream)).recorder;
+                        var microphone = await open_microphone(stream);
+                        recorder = microphone.recorder;
+                        live_talker = microphone.live;
                         recordButton.style.touchAction = "none";
                         recordButton.addEventListener("pointerdown", start_recording);
                         recordButton.addEventListener("pointerup", stop_recording);

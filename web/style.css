@@ -1864,6 +1864,18 @@ input[type=number] {
   color: #ff8a80;
 }
 
+.free_sketch_live_button[data-state="connecting"] {
+  background: #FFE0B2;
+  color: black;
+}
+
+.free_sketch_live_button[data-state="live"] {
+  border-color: #D32F2F;
+  background: #D32F2F;
+  color: white;
+  animation: live_glow 1s ease-in-out infinite;
+}
+
 /* The video only feeds the sketch canvas. It stays rendered, because some browsers stop decoding a display:none video. */
 .camera_video {
   position: absolute;
