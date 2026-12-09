@@ -713,15 +713,15 @@ BIG_DIPPER = (
     (99, 3, 1.0, (255, 222, 180)),  # Dubhe
 )
 # The other constellations use the Dipper's brightness scale, peak = min(1, 1 - 0.29 * (magnitude - 1.8)), and are
-# drawn as seen when facing them. Orion's three belt stars sit just left of center, projected at 2.2 px per degree
-# (larger than the Dipper so they separate) with the spacing evened out.
+# drawn as seen when facing them. Orion's three belt stars sit just left of center in a fixed, upright pose,
+# enlarged relative to the Dipper and evenly spaced so they separate at matrix resolution.
 ORION_BELT = (
-    (54, 11, 1.0, (218, 230, 255)),  # Alnitak
+    (55, 13, 1.0, (218, 230, 255)),  # Alnitak
     (57, 9, 1.0, (218, 230, 255)),  # Alnilam
-    (60, 7, 0.87, (218, 230, 255)),  # Mintaka
+    (59, 5, 0.87, (218, 230, 255)),  # Mintaka
 )
 # South of the equator Orion stands on his head: the belt is the base of "the Saucepan" and the sword its handle,
-# rising above the belt. The same projection turned 180 degrees, set lower to leave room for the handle.
+# rising above the belt. Its own fixed pose sits lower to leave room for the handle.
 SAUCEPAN = (
     (54, 15, 0.87, (218, 230, 255)),  # Mintaka
     (57, 13, 1.0, (218, 230, 255)),  # Alnilam
