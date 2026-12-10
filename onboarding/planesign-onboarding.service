@@ -1,0 +1,25 @@
+[Unit]
+Description=PlaneSign offline Wi-Fi setup
+Wants=NetworkManager.service
+After=NetworkManager.service
+
+[Service]
+ExecStart=/usr/bin/python3 -B -u /usr/local/lib/planesign-onboarding/service.py
+ExecStopPost=/usr/bin/rm -f /run/planesign-onboarding/display/state.json /run/planesign-onboarding/control.sock
+Restart=on-failure
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=100
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+RuntimeDirectory=planesign-onboarding
+RuntimeDirectoryMode=0755
+# Keep the directory inode: it is bind-mounted into an independently running container.
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=/run/planesign-onboarding
+
+[Install]
+WantedBy=multi-user.target

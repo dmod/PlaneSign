@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PlaneSign Wi-Fi setup</title>
+<style>
+body { font: 1.1rem system-ui, sans-serif; max-width: 24rem; margin: 2rem auto; padding: 0 1rem; color: #172936; }
+label, input, select, button { display: block; box-sizing: border-box; width: 100%; }
+label { margin-top: 1rem; } input, select, button { padding: .6rem; font: inherit; margin-top: .25rem; }
+button { margin-top: 1.5rem; } .error { color: #952b16; }
+</style></head>
+<body><main><h1>PlaneSign Wi-Fi</h1>
+{% if message %}<p role="status">{{ message }}</p>{% if back %}<a href="/">Back to setup</a>{% endif %}
+{% else %}
+{% if retry %}<p class="error" role="alert">The sign could not join. Check the network name, security and password, then try again.</p>{% endif %}
+<p>Connect your sign to your home network. Choose a nearby name or type it, including for a hidden network.</p>
+<form action="/join" method="post">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Network name<input name="ssid" list="networks" required maxlength="32" autocapitalize="none" spellcheck="false"></label>
+<datalist id="networks">{% for ssid in networks %}<option value="{{ ssid }}"></option>{% endfor %}</datalist>
+<label>Security<select name="security"><option value="wpa-psk">WPA / WPA2 Personal</option><option value="sae">WPA3 Personal</option><option value="open">Open (no password)</option></select></label>
+<label>Wi-Fi password<input type="password" name="password" autocomplete="new-password"></label>
+<button type="submit">Connect</button></form>{% endif %}
+</main></body></html>
