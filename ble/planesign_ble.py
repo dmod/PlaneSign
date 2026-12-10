@@ -496,9 +496,8 @@ class WiFiConfigCharacteristic(Characteristic):
     def start_write(self, value, options, done, fail):
         credentials = value.decode(errors="replace").strip()
         LOG.info("Received WiFi credentials (%d bytes)", len(value))
-        # `nmcli connection up` routinely takes tens of seconds. Doing it inline froze every
-        # GATT operation until the client gave up, and the app then retried the whole join.
-        # Acknowledge the write now and report the outcome through the WiFi status value.
+        # The host onboarding service can take tens of seconds to join. Keep GATT responsive
+        # and report the result through the WiFi status value.
         run_in_background("WiFi configuration", lambda: configure_wifi(credentials), self._on_configured)
         done()
 

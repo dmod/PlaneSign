@@ -234,24 +234,37 @@ class _NM:
             time.sleep(min(self.timeout(), 0.1))
 
 
-def _profile(ssid, password, security, *, ap=False):
+def validate_wifi_credentials(ssid, password, security):
     try:
         raw = ssid.encode("utf-8")
+    except (AttributeError, UnicodeError):
+        raise ValueError("Enter a network name of 1 to 32 bytes.")
+    try:
         key = password.encode("utf-8")
     except (AttributeError, UnicodeError):
-        raise RuntimeError("Invalid Wi-Fi settings.") from None
-    if not 1 <= len(raw) <= 32 or b"\0" in raw or b"\0" in key:
-        raise RuntimeError("Invalid Wi-Fi settings.")
+        raise ValueError("Invalid Wi-Fi security settings.")
+    if not 1 <= len(raw) <= 32 or b"\0" in raw:
+        raise ValueError("Enter a network name of 1 to 32 bytes.")
+    if b"\0" in key:
+        raise ValueError("Invalid Wi-Fi security settings.")
+    if security not in ("open", "wpa-psk", "sae"):
+        raise ValueError("Invalid Wi-Fi security settings.")
     if security == "open":
-        valid = not key
+        if key:
+            raise ValueError("Leave the password empty for an open network.")
     elif security == "sae":
-        valid = bool(key)
-    elif security == "wpa-psk":
-        valid = 8 <= len(key) <= 63 or re.fullmatch(rb"[0-9a-fA-F]{64}", key)
-    else:
-        valid = False
-    if not valid:
-        raise RuntimeError("Invalid Wi-Fi security settings.")
+        if not 1 <= len(key) <= 63:
+            raise ValueError("Enter a WPA3 password of 1 to 63 bytes.")
+    elif security == "wpa-psk" and not (8 <= len(key) <= 63 or re.fullmatch(rb"[0-9a-fA-F]{64}", key)):
+        raise ValueError("A WPA password needs 8 to 63 bytes or a 64-digit hex key.")
+    return raw
+
+
+def _profile(ssid, password, security, *, ap=False):
+    try:
+        raw = validate_wifi_credentials(ssid, password, security)
+    except ValueError:
+        raise RuntimeError("Invalid Wi-Fi settings.") from None
     identifier = AP_UUID if ap else str(uuid.uuid4())
     settings = {
         "connection": {"id": AP_ID if ap else TRIAL_ID, "uuid": identifier, "type": WIRELESS, "interface-name": WLAN, "autoconnect": False},

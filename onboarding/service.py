@@ -9,7 +9,6 @@ import select
 import signal
 import socket
 import socketserver
-import string
 import struct
 import tempfile
 import threading
@@ -19,7 +18,7 @@ from pathlib import Path
 
 import qrcode
 from hotspot import Hotspot, remove_rules
-from nm_backend import Backend
+from nm_backend import Backend, validate_wifi_credentials
 from onboarding_client import CONTROL, MAX_MESSAGE
 
 STATE = Path(CONTROL).parent / "display/state.json"
@@ -59,16 +58,7 @@ class Join:
 
 def credentials(data):
     ssid, password, security = (data.get(key) for key in ("ssid", "password", "security"))
-    if not isinstance(ssid, str) or not 1 <= len(ssid.encode()) <= 32 or "\0" in ssid:
-        raise ValueError("Enter a network name of 1 to 32 bytes.")
-    if not isinstance(password, str) or "\0" in password or security not in ("open", "wpa-psk", "sae"):
-        raise ValueError("Invalid Wi-Fi security settings.")
-    if security == "open" and password:
-        raise ValueError("Leave the password empty for an open network.")
-    if security == "wpa-psk" and not (8 <= len(password.encode()) <= 63 or (len(password) == 64 and all(c in string.hexdigits for c in password))):
-        raise ValueError("A WPA password needs 8 to 63 bytes or a 64-digit hex key.")
-    if security == "sae" and not 1 <= len(password.encode()) <= 63:
-        raise ValueError("Enter a WPA3 password of 1 to 63 bytes.")
+    validate_wifi_credentials(ssid, password, security)
     return Join(ssid, password, security)
 
 
