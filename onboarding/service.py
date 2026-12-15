@@ -6,10 +6,12 @@ import logging
 import os
 import secrets
 import select
+import shutil
 import signal
 import socket
 import socketserver
 import struct
+import subprocess
 import tempfile
 import threading
 import time
@@ -24,6 +26,7 @@ from onboarding_client import CONTROL, MAX_MESSAGE
 STATE = Path(CONTROL).parent / "display/state.json"
 GRACE = 20
 CONFIRMATION_SECONDS = 6
+CONTAINER = "PlaneSignRuntime"
 
 
 def publish(phase=None, **data):
@@ -44,6 +47,22 @@ def setup_code():
     qr.add_data(f"WIFI:T:WPA;S:{ssid};P:{password};;", optimize=0)
     qr.make(fit=False)
     return {"ssid": ssid, "password": password, "qr": ["".join("1" if bit else "0" for bit in row) for row in qr.get_matrix()]}
+
+
+def restart_after_setup():
+    """Docker only copies the host's DNS settings into a host-network container at startup."""
+    if not shutil.which("docker"):
+        return  # Classic install.
+    try:
+        running = subprocess.run(["docker", "ps", "--filter", "status=running", "--format", "{{.Names}}"], check=True, capture_output=True, text=True, timeout=15)
+        if CONTAINER not in running.stdout.splitlines():
+            return  # docker restart would also start a deliberately stopped sign.
+        logging.info("Restarting %s after network setup to refresh DNS", CONTAINER)
+        subprocess.run(["docker", "restart", CONTAINER], check=True, capture_output=True, text=True, timeout=180)
+    except subprocess.CalledProcessError as exc:
+        logging.warning("docker %s failed after network setup: %s", exc.cmd[1], exc.stderr.strip())
+    except (OSError, subprocess.SubprocessError) as exc:
+        logging.warning("Could not restart %s after network setup: %s", CONTAINER, exc)
 
 
 @dataclass
@@ -205,6 +224,7 @@ def supervise(backend, hotspot, broker, links, stopping):
         if success_until and now >= success_until:
             publish()
             success_until = 0
+            threading.Thread(target=restart_after_setup, daemon=True).start()
         # Address notifications wake an idle sign. The periodic check also catches a
         # missed event, a dead portal, or the end of a startup/recovery grace period.
         delay = 5 if broker.offer else 30
