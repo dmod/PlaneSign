@@ -23,12 +23,14 @@ button:hover, a:hover { background: #004f8b; }
 .networks li + li { border-top: 1px solid #dfebf4; }
 .network { display: flex; align-items: center; gap: .65rem; margin: 0; min-height: 3.4rem; padding: .8rem; background: transparent; color: inherit; font-weight: 600; text-align: left; }
 .network svg { flex: none; width: 22px; height: 20px; }
+.network .lock { width: 15px; height: 17px; }
+.network:not([href]) { color: #475f75; cursor: default; }
 bdi { white-space: pre-wrap; overflow-wrap: anywhere; }
 .network bdi { flex: 1; min-width: 0; }
 .network small { color: #475f75; font-variant-numeric: tabular-nums; font-weight: 500; }
-.network::after { content: ""; border: solid #7390aa; border-width: 2px 2px 0 0; width: .5rem; height: .5rem; transform: rotate(45deg); margin-right: .2rem; }
+.network[href]::after { content: ""; border: solid #7390aa; border-width: 2px 2px 0 0; width: .5rem; height: .5rem; transform: rotate(45deg); margin-right: .2rem; }
 .secondary { margin-top: .4rem; background: transparent; color: #0065ae; }
-.network:hover, .secondary:hover { background: #eaf6ff; }
+.network[href]:hover, .secondary:hover { background: #eaf6ff; }
 .error { color: #8e3017; background: #fff2e9; border-radius: .65rem; padding: .75rem; margin-top: 1rem; }
 @media (max-width: 340px), (max-height: 600px) {
   body { padding: .5rem; }
@@ -66,19 +68,25 @@ bdi { white-space: pre-wrap; overflow-wrap: anywhere; }
   {% if back %}<a href="/">Back to setup</a>{% endif %}
 {% elif networks is defined %}
   <h1>Choose a network</h1>
-  {% if retry %}<p class="error" role="alert">The sign couldn't connect. Check the network name, security and password, then try again.</p>{% endif %}
+  {% if retry %}<p class="error" role="alert">The sign couldn't connect. Check the network name and password, then try again.</p>{% endif %}
   {% if networks %}
     <p>Nearby Wi-Fi, strongest signal first.</p>
     <ul class="networks">
-    {% for name, strength in networks %}
-      <li><a class="network" href="/?network={{ loop.index0 }}">
+    {% for name, strength, security in networks %}
+      <li><a class="network"{% if security %} href="/?network={{ loop.index0 }}"{% endif %}>
         <svg viewBox="0 0 20 18" aria-hidden="true">
           {% for threshold in (1, 26, 51, 76) %}
           <rect x="{{ loop.index0 * 5 }}" y="{{ 16 - loop.index * 4 }}" width="3.6" height="{{ loop.index * 4 }}" rx="1" fill="{{ '#007bc5' if strength >= threshold else '#d3e2ee' }}"/>
           {% endfor %}
         </svg>
         <bdi>{{ name }}</bdi>
-        <small>{{ strength }}%</small>
+        {% if security != "open" %}
+          <svg class="lock" viewBox="0 0 16 18" role="img" aria-label="Secured" fill="currentColor">
+            <path d="M4 8V6a4 4 0 0 1 8 0v2" fill="none" stroke="currentColor" stroke-width="2"/>
+            <rect x="1" y="7" width="14" height="10" rx="2"/>
+          </svg>
+        {% endif %}
+        <small>{% if security %}{{ strength }}%{% else %}Unsupported{% endif %}</small>
       </a></li>
     {% endfor %}
     </ul>
@@ -93,21 +101,26 @@ bdi { white-space: pre-wrap; overflow-wrap: anywhere; }
     <input type="hidden" name="token" value="{{ token }}">
     {% if ssid %}
       <input type="hidden" name="ssid" value="{{ ssid }}">
+      <input type="hidden" name="security" value="{{ security }}">
     {% else %}
       <label>Network name
         <input name="ssid" required maxlength="32" autocapitalize="none" spellcheck="false" autocomplete="off">
       </label>
+      <label>Security
+        <select name="security">
+          <option value="wpa-psk">WPA / WPA2 Personal</option>
+          <option value="sae">WPA3 Personal</option>
+          <option value="open">Open (no password)</option>
+        </select>
+      </label>
     {% endif %}
-    <label>Security
-      <select name="security">
-        <option value="wpa-psk">WPA / WPA2 Personal</option>
-        <option value="sae">WPA3 Personal</option>
-        <option value="open">Open (no password)</option>
-      </select>
-    </label>
-    <label>Wi-Fi password
-      <input type="password" name="password" autocomplete="off" placeholder="Leave blank for open Wi-Fi">
-    </label>
+    {% if security == "open" %}
+      <p>This is an open network. No password is required.</p>
+    {% else %}
+      <label>Wi-Fi password
+        <input type="password" name="password" autocomplete="current-password" {% if ssid %}required{% else %}placeholder="Leave blank for open Wi-Fi"{% endif %}>
+      </label>
+    {% endif %}
     <button type="submit">Connect PlaneSign</button>
   </form>
 {% endif %}

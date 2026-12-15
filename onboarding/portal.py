@@ -38,7 +38,10 @@ def setup(path):
     index = request.args.get("network", type=int)
     if index is None or not 0 <= index < len(networks):
         return render_template("setup.html", heading="Network unavailable", message="Choose a network from the list and try again.", back=True), 400
-    return render_template("setup.html", ssid=networks[index][0], token=TOKEN)
+    ssid, _, security = networks[index]
+    if security is None:
+        return render_template("setup.html", heading="Unsupported network", message="Choose an open network or one using WPA, WPA2 or WPA3 Personal.", back=True), 400
+    return render_template("setup.html", ssid=ssid, security=security, token=TOKEN)
 
 
 @app.post("/join")

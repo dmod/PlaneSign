@@ -35,6 +35,9 @@ TRIAL_ID = "PlaneSign onboarding candidate"
 MARKER = "org.planesign.onboarding"
 ULA = ipaddress.IPv6Network("fc00::/7")
 GLOBAL_UNICAST = ipaddress.IPv6Network("2000::/3")
+AP_FLAGS_PRIVACY = 0x1
+AP_SEC_KEY_MGMT_PSK = 0x100
+AP_SEC_KEY_MGMT_SAE = 0x400
 
 
 class _Gone(RuntimeError):
@@ -239,6 +242,17 @@ class _NM:
             time.sleep(min(self.timeout(), 0.1))
 
 
+def _network_security(ap):
+    flags = ap["WpaFlags"] | ap["RsnFlags"]
+    if flags & AP_SEC_KEY_MGMT_PSK:
+        return "wpa-psk"  # Also covers WPA2/WPA3 transition mode.
+    if flags & AP_SEC_KEY_MGMT_SAE:
+        return "sae"
+    if flags or ap["Flags"] & AP_FLAGS_PRIVACY:
+        return None  # Enterprise, WEP and other unsupported modes are not open networks.
+    return "open"
+
+
 def validate_wifi_credentials(ssid, password, security):
     try:
         raw = ssid.encode("utf-8")
@@ -348,19 +362,21 @@ class Backend:
     def _snapshot(self, nm, device):
         if nm.get(device, WIFI, "Mode") == 3:
             return
-        strengths = {}
+        strongest = {}
         for path in nm.get(device, WIFI, "AccessPoints"):
             with suppress(_Gone, UnicodeDecodeError):
                 ap = nm.props(path, NM + ".AccessPoint")
                 raw = bytes(ap["Ssid"])
                 if raw and b"\0" not in raw:
                     ssid = raw.decode("utf-8")
-                    # Mesh nodes and multiple bands can advertise the same name.
-                    strengths[ssid] = max(strengths.get(ssid, 0), int(ap["Strength"]))
-        self._cached = tuple(sorted(strengths.items(), key=lambda item: (-item[1], item[0])))
+                    # Keep the security and signal from the same mesh node or band.
+                    strength = int(ap["Strength"])
+                    if ssid not in strongest or strength > strongest[ssid][1]:
+                        strongest[ssid] = (ssid, strength, _network_security(ap))
+        self._cached = tuple(sorted(strongest.values(), key=lambda item: (-item[1], item[0])))
 
     def networks(self):
-        """Return (SSID, signal percent) pairs, strongest first. Keep the last scan in AP mode."""
+        """Return (SSID, signal percent, security or None) rows, strongest first. Keep the last scan in AP mode."""
         with suppress(RuntimeError):
             nm = self._nm(time.monotonic() + 3)
             self._snapshot(nm, nm.wlan())
