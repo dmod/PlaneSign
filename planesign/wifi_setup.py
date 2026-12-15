@@ -4,6 +4,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 
@@ -29,13 +30,17 @@ class SetupDisplay:
                     if not isinstance(state, dict) or state.get("phase") not in ("setup", "connecting", "connected"):
                         raise ValueError("invalid phase")
                     if state["phase"] == "setup":
+                        # The display image and the host service update independently.
+                        ssid = state.get("ssid")
+                        if not isinstance(ssid, str) or not re.fullmatch(r"(PlaneSign-|PS)[A-Z2-9]{4}", ssid):
+                            raise ValueError("invalid setup network")
+                        size = 29 if ssid.startswith("PlaneSign-") else 25
                         rows = state.get("qr")
-                        if not isinstance(rows, list) or len(rows) != 25 or not all(isinstance(row, str) and len(row) == 25 and set(row) <= {"0", "1"} for row in rows):
+                        if not isinstance(rows, list) or len(rows) != size or not all(isinstance(row, str) and len(row) == size and set(row) <= {"0", "1"} for row in rows):
                             raise ValueError("invalid QR geometry")
-                        for key, size in (("ssid", 6), ("password", 8)):
-                            value = state.get(key)
-                            if not isinstance(value, str) or len(value) != size or not value.isascii() or not value.isalnum():
-                                raise ValueError("invalid setup code")
+                        password = state.get("password")
+                        if not isinstance(password, str) or not re.fullmatch(r"[A-Z2-9]{8}", password):
+                            raise ValueError("invalid setup code")
                     if state["phase"] == "connected":
                         if not isinstance(state.get("address"), str):
                             raise ValueError("invalid LAN address")
@@ -59,17 +64,20 @@ def draw(sign, state):
     white = graphics.Color(255, 255, 255)
     accent = graphics.Color(110, 220, 220)
     if state["phase"] == "setup":
-        # 25 modules plus two four-module margins would need 33 rows. The
-        # physical scan trial used three above, four below and four at each side.
+        # Keep four white columns on either side. Give the two top finder
+        # patterns the extra row when only three white rows fit on the panel.
+        rows = state["qr"]
+        legacy = len(rows) == 25
         for y in range(32):
-            graphics.DrawLine(sign.canvas, 0, y, 32, y, white)
-        for y, row in enumerate(state["qr"], 3):
+            graphics.DrawLine(sign.canvas, 0, y, len(rows) + 7, y, white)
+        for y, row in enumerate(rows, 3 if legacy else 2):
             for x, bit in enumerate(row, 4):
                 if bit == "1":
                     sign.canvas.SetPixel(x, y, 0, 0, 0)
-        lines = ("Retry: scan again" if state.get("retry") else "Scan for Wi-Fi", f"Wi-Fi: {state['ssid']}", f"Key: {state['password']}", "http://10.42.0.1")
+        name = f"Wi-Fi: {state['ssid']}" if legacy else state["ssid"]
+        lines = ("Retry: scan again" if state.get("retry") else "Scan for Wi-Fi", name, f"Key: {state['password']}", "http://10.42.0.1")
         for i, line in enumerate(lines):
-            graphics.DrawText(sign.canvas, sign.font57, 38, 7 + 8 * i, accent if i == 0 else white, line)
+            graphics.DrawText(sign.canvas, sign.font57, 40, 7 + 8 * i, accent if i == 0 else white, line)
     else:
         connected = state["phase"] == "connected"
         graphics.DrawText(sign.canvas, sign.fontbig, 3, 13, accent, "Wi-Fi connected" if connected else "Connecting...")

@@ -22,7 +22,7 @@ from nm_backend import Backend, validate_wifi_credentials
 from onboarding_client import CONTROL, MAX_MESSAGE
 
 STATE = Path(CONTROL).parent / "display/state.json"
-GRACE = 60
+GRACE = 20
 
 
 def publish(phase=None, **data):
@@ -36,9 +36,10 @@ def publish(phase=None, **data):
 
 def setup_code():
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    ssid = "PS" + "".join(secrets.choice(alphabet) for _ in range(4))
+    ssid = "PlaneSign-" + "".join(secrets.choice(alphabet) for _ in range(4))
     password = "".join(secrets.choice(alphabet) for _ in range(8))
-    qr = qrcode.QRCode(version=2, error_correction=qrcode.constants.ERROR_CORRECT_L, border=0)
+    # The branded Wi-Fi payload is 40 bytes. Version 3-M fits 42 bytes in 29 rows.
+    qr = qrcode.QRCode(version=3, error_correction=qrcode.constants.ERROR_CORRECT_M, border=0)
     qr.add_data(f"WIFI:T:WPA;S:{ssid};P:{password};;", optimize=0)
     qr.make(fit=False)
     return {"ssid": ssid, "password": password, "qr": ["".join("1" if bit else "0" for bit in row) for row in qr.get_matrix()]}

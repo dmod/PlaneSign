@@ -27,7 +27,7 @@ def setup(path):
     try:
         state = request_setup("networks")
     except (OSError, ValueError):
-        return render_template("setup.html", message="Setup is temporarily unavailable. Rejoin the setup network and retry."), 503
+        return render_template("setup.html", heading="Setup unavailable", message="Rejoin the PlaneSign setup network and try again.", back=True), 503
     return render_template("setup.html", networks=state["networks"], retry=state["retry"], token=TOKEN)
 
 
@@ -38,10 +38,10 @@ def join():
     try:
         result = request_setup("reserve", ssid=request.form.get("ssid", ""), password=request.form.get("password", ""), security=request.form.get("security", ""))
     except ValueError as exc:
-        return render_template("setup.html", message=str(exc), back=True), 400
+        return render_template("setup.html", heading="Check your details", message=str(exc), back=True), 400
     except OSError:
-        return render_template("setup.html", message="Cannot contact the Wi-Fi setup service.", back=True), 503
-    response = app.make_response(render_template("setup.html", message="Connecting. This network will disappear. Watch the sign for the result. If it cannot connect, scan the same code to retry."))
+        return render_template("setup.html", heading="Setup unavailable", message="Cannot contact the Wi-Fi setup service.", back=True), 503
+    response = app.make_response(render_template("setup.html", heading="Connecting...", message="The setup network will disappear. Watch your sign for the result. If it can't connect, scan the same code to try again."))
 
     @response.call_on_close
     def confirm():
