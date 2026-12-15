@@ -6,7 +6,9 @@ LAN detection on netlink changes and periodically (NM activation can lag IP).
 """
 
 import ipaddress
+import logging
 import re
+import subprocess
 import threading
 import time
 import uuid
@@ -316,6 +318,29 @@ class Backend:
             return self._nm(time.monotonic() + 4).lan()
         except RuntimeError:
             return None
+
+    def prepare_wifi(self):
+        """Return False to defer the hotspot while the radio is blocked or coming up."""
+        with self._changing():
+            nm = self._nm(time.monotonic() + 10)
+            if not nm.get(ROOT, NM, "WirelessHardwareEnabled"):
+                logging.warning("Wi-Fi is hardware blocked; cannot start setup")
+                return False
+            if nm.get(ROOT, NM, "WirelessEnabled"):
+                return True
+            nm.wlan()
+            try:
+                country = subprocess.run(["raspi-config", "nonint", "get_wifi_country"], check=False, capture_output=True, text=True, timeout=5)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                logging.warning("Cannot check the wireless country; leaving Wi-Fi disabled: %s", exc)
+                return False
+            if country.returncode or not re.fullmatch("[A-Z]{2}", country.stdout.strip()):
+                logging.warning("Set the wireless country in raspi-config before enabling Wi-Fi setup")
+                return False
+            if not nm.lan():
+                logging.info("No local network; enabling Wi-Fi for setup")
+                nm.call(ROOT, dbus.PROPERTIES_IFACE, "Set", "ssv", NM, "WirelessEnabled", dbus.Boolean(True))
+            return False
 
     def _snapshot(self, nm, device):
         if nm.get(device, WIFI, "Mode") == 3:

@@ -180,6 +180,10 @@ def supervise(backend, hotspot, broker, links, stopping):
         elif due is None:
             due = now + GRACE
         elif not broker.offer and not job and now >= due:
+            if not backend.prepare_wifi():
+                # Give NetworkManager a chance to scan and rejoin a saved network first.
+                due = time.monotonic() + GRACE
+                continue
             networks = backend.networks()
             # Ethernet might have come up while reading the cached scan table.
             if backend.lan_address():
