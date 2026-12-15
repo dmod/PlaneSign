@@ -23,6 +23,7 @@ from onboarding_client import CONTROL, MAX_MESSAGE
 
 STATE = Path(CONTROL).parent / "display/state.json"
 GRACE = 20
+CONFIRMATION_SECONDS = 6
 
 
 def publish(phase=None, **data):
@@ -155,8 +156,8 @@ def supervise(backend, hotspot, broker, links, stopping):
                     due = time.monotonic() if was_offering else time.monotonic() + GRACE
                     publish()
                 else:
-                    publish("connected", address=address)
-                    success_until = time.monotonic() + 15
+                    publish("connected", address=address, connection="wifi")
+                    success_until = time.monotonic() + CONFIRMATION_SECONDS
                     retry = False
                     job.error = ""
                     logging.info("Wi-Fi connected; profile saved")
@@ -167,15 +168,17 @@ def supervise(backend, hotspot, broker, links, stopping):
                 job.done.set()
             continue
 
-        address = backend.lan_address()
-        if address:
+        lan = backend.lan_connection()
+        if lan:
             if broker.offer is not None:
                 with broker.lock:
                     broker.offer = None
                 hotspot.stop()
                 logging.info("A local network is available; closing the setup hotspot")
-                publish("connected", address=address)
-                success_until = now + 15
+                address, connection = lan
+                publish("connected", address=address, connection=connection)
+                now = time.monotonic()
+                success_until = now + CONFIRMATION_SECONDS
             retry = False
             due = None
         elif due is None:
@@ -187,7 +190,7 @@ def supervise(backend, hotspot, broker, links, stopping):
                 continue
             networks = backend.networks()
             # Ethernet might have come up while reading the cached scan table.
-            if backend.lan_address():
+            if backend.lan_connection():
                 continue
             logging.info("No usable local network; starting the setup hotspot")
             hotspot.start(code["ssid"], code["password"])

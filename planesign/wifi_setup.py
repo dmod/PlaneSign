@@ -10,6 +10,9 @@ from pathlib import Path
 
 from rgbmatrix import graphics
 
+# Older host services publish only the address.
+CONNECTED_TITLES = {None: "Network connected", "wifi": "Wi-Fi connected", "ethernet": "Ethernet connected"}
+
 
 class SetupDisplay:
     def __init__(self):
@@ -42,6 +45,8 @@ class SetupDisplay:
                         if not isinstance(password, str) or not re.fullmatch(r"[A-Z2-9]{8}", password):
                             raise ValueError("invalid setup code")
                     if state["phase"] == "connected":
+                        if state.get("connection") not in CONNECTED_TITLES:
+                            raise ValueError("invalid connection type")
                         if not isinstance(state.get("address"), str):
                             raise ValueError("invalid LAN address")
                         ipaddress.ip_address(state["address"])
@@ -80,7 +85,8 @@ def draw(sign, state):
             graphics.DrawText(sign.canvas, sign.font57, 40, 7 + 8 * i, accent if i == 0 else white, line)
     else:
         connected = state["phase"] == "connected"
-        graphics.DrawText(sign.canvas, sign.fontbig, 3, 13, accent, "Wi-Fi connected" if connected else "Connecting...")
+        title = CONNECTED_TITLES[state.get("connection")] if connected else "Connecting..."
+        graphics.DrawText(sign.canvas, sign.fontbig, 3, 13, accent, title)
         address = state.get("address", "")
         if connected and len(address) > 24:
             graphics.DrawText(sign.canvas, sign.font46, 3, 22, white, address[:30])

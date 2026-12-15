@@ -149,10 +149,13 @@ class _NM:
                 elif not self.get(path, DEVICE + ".Wired", "Carrier"):
                     continue
                 ip = self.ip(self.props(dev["ActiveConnection"], ACTIVE))
-                if ip and ":" not in ip:
-                    return ip
-                if ip and not ipv6:
-                    ipv6 = ip
+                if not ip:
+                    continue
+                connection = (ip, "wifi" if dev["DeviceType"] == 2 else "ethernet")
+                if ":" not in ip:
+                    return connection
+                if not ipv6:
+                    ipv6 = connection
             except _Gone:
                 continue
         return ipv6
@@ -312,8 +315,8 @@ class Backend:
         finally:
             self._mutation.release()
 
-    def lan_address(self):
-        """Return physical LAN IPv4, or global/ULA IPv6, without connectivity probes."""
+    def lan_connection(self):
+        """Return (address, connection type) for a physical LAN, preferring IPv4."""
         try:
             return self._nm(time.monotonic() + 4).lan()
         except RuntimeError:
