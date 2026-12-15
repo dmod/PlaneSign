@@ -1,11 +1,8 @@
-"""State the user set from the web UI, kept across a restart so the nightly update or a reboot leaves the
-sign as they had it instead of lighting up with WELCOME and sign.conf's startup values in the middle of
-the night.
+"""One-shot handoff of web UI state across an unattended nightly update.
 
-A clean shutdown saves every field to datafiles/resume_state.json, and the next start applies the file
-on top of sign.conf's values and deletes it. A crash or power loss leaves no file, so the sign starts
-fresh. It is in datafiles/ because the container keeps only its bind mounts. The --web emulator never
-uses it: it shares the workspace with the production sign.
+Only the nightly installer requests a handoff. Ordinary stops, power cycles and manual updates use
+sign.conf on the next start. The request lives in /run, but the snapshot survives a container
+replacement or reboot in datafiles. The --web emulator never touches production state.
 
 To keep more state, add a field to FIELDS. Each one reads its live value, checks a saved value and puts
 it back the same way, and an invalid saved value drops only that field."""
@@ -24,6 +21,7 @@ from api import MAX_COLOR_MODE
 from modes import DisplayMode, startup_mode_names
 
 PATH = os.path.join(shared_config.datafiles_dir, "resume_state.json")
+REQUEST = "/run/planesign-update/active"
 
 
 class Field(NamedTuple):
@@ -63,8 +61,9 @@ def shared_value(shared, parse):
 
 
 def read_mode(sign):
-    # shared_mode already reads SIGN_OFF during shutdown (wait_loop sets it), so use the mode the loop last ran.
-    name = sign.current_mode.name if sign.current_mode else None
+    # wait_loop sets shared_mode to SIGN_OFF on shutdown. Only use it if an
+    # update reboot stops the replacement before it enters the sign loop.
+    name = (sign.current_mode or DisplayMode(shared_config.shared_mode.value)).name
     return name if name in startup_mode_names() else None
 
 
@@ -122,8 +121,10 @@ FIELDS = {
 
 
 def save(sign):
-    """Write every field that has a value. Called once the sign loop has stopped cleanly."""
-    state = {}
+    """Save a clean shutdown only when requested by the nightly installer."""
+    if not os.path.isfile(REQUEST):
+        return
+    state = {"nightly_update": True}
     for name, field in FIELDS.items():
         try:
             value = field.read(sign)
@@ -156,6 +157,9 @@ def take():
         logging.warning(f"Cannot remove {PATH}: {error}")
     if not isinstance(saved, dict):
         logging.warning(f"Ignoring {PATH}, which is not a JSON object")
+        return None
+    # Older images saved on every stop. Accept those only during a nightly upgrade.
+    if saved.get("nightly_update") is not True and not os.path.isfile(REQUEST):
         return None
 
     state = {}

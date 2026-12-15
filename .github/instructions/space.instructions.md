@@ -17,7 +17,7 @@ Space mode flies a camera around a brass orrery floating in space: an overview t
 - Flights arc out to a lookout between the two framings. A lookout placed from the targets alone flew the camera through the Sun on the overview-to-Sun leg, where both targets sit at the origin.
 
 ## Sun, Earth And Moon
-- `LunarProgram` runs until the web UI asks for something else; a repeated request for it is ignored so the loop is not restarted. `/set_mode/SPACE` always returns to the tour, and the chosen view survives restarts through `resume_state`.
+- `LunarProgram` runs until the web UI asks for something else; a repeated request for it is ignored so the loop is not restarted. `/set_mode/SPACE` always returns to the tour, and the chosen view survives nightly updates through `resume_state`.
 - `SceneState.spotlight` morphs the orrery into the tellurion: the other planets fade and Earth and the Moon grow. The text columns are laid out around where the top-down camera puts the Sun's limb and Earth, so changing that camera or the spotlight sizes moves bodies under the text.
 - Judge every eclipse from the real directions with `lunar_eclipse` and `solar_eclipse`, never from the model's shadows. The model is not to scale: its Moon passes through Earth's shadow at every full moon.
 - The month's time-lapse moves the Moon at its mean rates in its real, tilted orbit (`swept_moon`), so the eclipses it passes through are the real ones. Dates shown for them come from the real new and full moons in `Sky.lunar`; the sweep's own day count can be a day out.

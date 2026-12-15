@@ -27,9 +27,10 @@ INSTALL_DIR="$HOME_DIR/PlaneSign"
 # same commit. Override either value to install from a fork or a test branch.
 PLANESIGN_REPO_URL="${PLANESIGN_REPO_URL:-https://github.com/dmod/PlaneSign.git}"
 PLANESIGN_BRANCH="${PLANESIGN_BRANCH:-main}"
-# The nightly planesign-update.service sets this to true, so a container someone stopped (to work on
-# the sign, say) is updated but left stopped. Manual and app-triggered updates start it as before.
+# Only the nightly planesign-update.service sets this. Preserve a running sign's
+# settings across the update and leave a stopped container stopped.
 PLANESIGN_KEEP_STOPPED="${PLANESIGN_KEEP_STOPPED:-false}"
+RESUME_REQUEST=/run/planesign-update/active
 
 COMPOSE_FILE="$INSTALL_DIR/compose.yaml"
 CONTAINER_NAME=PlaneSignRuntime
@@ -142,6 +143,10 @@ install_from_clone() {
 # The settings page shows this last line of logs/update.log as the result.
 log_result() {
   local code=$?
+  # On reboot the sign may stop after this script exits. /run clears at boot.
+  if [ "$PLANESIGN_KEEP_STOPPED" = true ] && { [ "$code" -ne 0 ] || [ "$REBOOT_REQUIRED" = false ]; }; then
+    rm -f "$RESUME_REQUEST"
+  fi
   if [ "$code" -eq 0 ]; then
     echo "PlaneSign update succeeded at $(date '+%F %T')"
   else
@@ -187,6 +192,11 @@ main() {
   trap log_result EXIT
 
   echo "PlaneSign install starting at $(date '+%F %T')..."
+
+  install -d -m 755 /run/planesign-update
+  if [ "$PLANESIGN_KEEP_STOPPED" = true ]; then
+    touch "$RESUME_REQUEST"
+  fi
 
   stop_background_apt_jobs
   # Remove the old source before even apt-get --fix-broken reads the conflict.
