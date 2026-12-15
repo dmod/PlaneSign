@@ -37,7 +37,7 @@ prev_stats.ground_speed = 0
 
 def get_flights(bounds, **filters):
     params = FR24_PARAMS | {"bounds": bounds} | {name: value for name, value in filters.items() if value}
-    response = network.get("FlightRadar24", FR24_FEED_URL, params=params, headers=FR24_HEADERS, timeout=30)
+    response = network.get(FR24_FEED_URL, params=params, headers=FR24_HEADERS, timeout=30)
     response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, dict):
@@ -86,7 +86,7 @@ def normalize_callsign(query):
 def resolve_icao_callsign(query):
     """Translate an IATA flight number (e.g. DL1837) into its ICAO callsign (e.g. DAL1837)."""
     try:
-        response = network.get("adsbdb", f"{ADSBDB_CALLSIGN_URL}{query}", headers={"Accept": "application/json"}, timeout=10)
+        response = network.get(f"{ADSBDB_CALLSIGN_URL}{query}", headers={"Accept": "application/json"}, timeout=10)
         if response.status_code != requests.codes.ok:
             return None
         payload = response.json()
@@ -401,5 +401,4 @@ def get_plane_data_worker(data_dict):
             polling = True
         throttled = throttled + 1 if refresh_plane_data(data_dict, bounds) else 0
         delay = network.retry_delay(throttled, 2 * FR24_POLL_INTERVAL, FR24_THROTTLE_BACKOFF_CAP) if throttled else FR24_POLL_INTERVAL
-        if network.wait(delay):
-            break
+        shared_config.shared_shutdown_event.wait(delay)

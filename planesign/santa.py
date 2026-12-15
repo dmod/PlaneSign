@@ -423,7 +423,7 @@ def santa(sign):
                 if weatherpoll is None or time.perf_counter() - weatherpoll > 900:
                     weatherpoll = time.perf_counter()
                     try:
-                        weather_data = network.get("OpenWeather", f"https://api.openweathermap.org/data/3.0/onecall?lat=90&lon=0&appid={shared_config.CONF['OPENWEATHER_API_KEY']}&exclude=minutely,hourly&units=imperial", timeout=20).json()
+                        weather_data = network.get(f"https://api.openweathermap.org/data/3.0/onecall?lat=90&lon=0&appid={shared_config.CONF['OPENWEATHER_API_KEY']}&exclude=minutely,hourly&units=imperial", timeout=20).json()
                         isNight = True
                         icon, _ = utilities.weather_icon_decode(weather_data["daily"][0]["weather"][0]["id"], weather_data["daily"][0]["weather"][0]["main"], isNight)
                     except Exception as error:

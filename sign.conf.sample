@@ -16,9 +16,6 @@ AIRPORT_SCROLL=true
 #checkbox - Hide Starlink satellites
 HIDE_STARLINK=false
 
-#checkbox - Disable reading of third-party internet API's (planes, weather, etc.)
-OFFLINE_MODE=false
-
 #checkbox - Automatically update PlaneSign overnight
 AUTO_UPDATE=true
 

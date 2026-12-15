@@ -1,15 +1,10 @@
-"""Third-party connectivity: the OFFLINE_MODE setting and how unreachable services are recognized.
-
-Offline mode raises the same kind of connection error a real outage produces, at the point where a
-request would be sent, so both take one code path and the sign shows the same thing either way.
-"""
+"""Third-party requests, downloads and connection failure handling."""
 
 import errno
 import logging
 import os
 import socket
 import tempfile
-import time
 from urllib.error import URLError
 
 import requests
@@ -23,37 +18,8 @@ class ServiceUnreachable(requests.ConnectionError):
     """A third-party service could not be reached."""
 
 
-class OfflineModeError(ServiceUnreachable):
-    """Raised instead of contacting a third-party service while OFFLINE_MODE is on."""
-
-
-def offline_mode(conf=None):
-    conf = shared_config.CONF if conf is None else conf
-    try:
-        return conf is not None and str(conf.get("OFFLINE_MODE", "false")).lower() == "true"
-    except (OSError, EOFError):
-        # The config manager has already exited during shutdown.
-        return False
-
-
-_announced = set()
-
-
-def require_online(service):
-    """Raise OfflineModeError instead of contacting `service` while offline mode is on."""
-    if not offline_mode():
-        if service in _announced:
-            _announced.discard(service)
-            logging.info("Offline mode off: contacting %s again", service)
-        return
-    if service not in _announced:
-        _announced.add(service)
-        logging.info("Offline mode: not contacting %s", service)
-    raise OfflineModeError(f"offline mode: {service} is disabled")
-
-
 def is_offline_error(error):
-    """True when `error` means a service could not be reached at all (offline mode or no connectivity)."""
+    """True when `error` means a service could not be reached at all."""
     seen = set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))
@@ -87,21 +53,14 @@ def failure_reason(error):
 
 
 def log_unreachable(service, error):
-    """Log an offline failure on one line; offline mode has already been announced once by require_online."""
-    if not isinstance(error, OfflineModeError):
-        logging.warning("%s unreachable: %s", service, failure_reason(error))
+    logging.warning("%s unreachable: %s", service, failure_reason(error))
 
 
 DEFAULT_TIMEOUT = (5, 20)
 
 
-def get(service, url, *, session=None, **kwargs):
-    """GET from a third-party `service`, honoring offline mode, with a (connect, read) timeout unless one is given.
-
-    Libraries that make their own connections (skyfield's Loader, websocket-client)
-    still need an explicit require_online() before they are called.
-    """
-    require_online(service)
+def get(url, *, session=None, **kwargs):
+    """GET with a (connect, read) timeout unless one is given."""
     kwargs.setdefault("timeout", DEFAULT_TIMEOUT)
     return (session or requests).get(url, **kwargs)
 
@@ -115,7 +74,7 @@ def download(service, url, path, **kwargs):
     os.makedirs(directory, exist_ok=True)
     temporary = None
     try:
-        with get(service, url, stream=True, **kwargs) as response:
+        with get(url, stream=True, **kwargs) as response:
             response.raise_for_status()
             logging.info("Downloading %s from %s", os.path.basename(path), service)
             with tempfile.NamedTemporaryFile(dir=directory, prefix=".download-", delete=False) as destination:
@@ -135,29 +94,3 @@ def download(service, url, path, **kwargs):
 def retry_delay(failures, base, cap, max_doublings=5):
     """Capped exponential backoff for the nth consecutive failure: base, 2x base, 4x base, ... at most cap."""
     return min(cap, base * 2 ** min(failures - 1, max_doublings))
-
-
-class OfflineToggle:
-    """Notices OFFLINE_MODE changing, so a worker can retry right away instead of waiting out a backoff or TTL."""
-
-    def __init__(self):
-        self.state = offline_mode()
-
-    def changed(self):
-        current = offline_mode()
-        if current == self.state:
-            return False
-        self.state = current
-        return True
-
-
-def wait(seconds):
-    """Wait up to `seconds`, returning early when offline mode is toggled. Returns True once shutdown is requested."""
-    toggle = OfflineToggle()
-    deadline = time.monotonic() + seconds
-    while (remaining := deadline - time.monotonic()) > 0:
-        if shared_config.shared_shutdown_event.wait(min(1, remaining)):
-            return True
-        if toggle.changed():
-            return False
-    return shared_config.shutdown_in_progress()

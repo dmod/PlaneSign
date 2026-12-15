@@ -22,7 +22,7 @@ PlaneSign is a Raspberry Pi 4-powered RGB LED matrix display that shows real-tim
 - **`planesign/utilities.py`** — Shared drawing and math helpers. Center text with `get_centered_text_x_offset_value(font_width, text)` (the center is x=64).
 - **`planesign/psclock.py`** — The sign's wall clock: real time unless `--fake-time`, `--time-speed` or `/debug/clock` shifts it for testing.
 - **`planesign/resume_state.py`** — Web UI settings that survive nightly updates only, including reboots the updater requests. Ordinary restarts use the configured defaults. New user-set state that a resumed mode needs belongs in its `FIELDS`. Leave out games and test overrides.
-- **`planesign/network.py`** — Offline mode and guarded third-party requests; see "Network And Offline Mode".
+- **`planesign/network.py`** — Third-party requests and connectivity errors; see "Network And Outages".
 - **`planesign/datasources.py`** — Registry (`SOURCES`) of reference files in `datafiles/` that are downloaded on first use. Add new on-demand files there instead of writing per-mode download code. Do not use Skyfield's `Loader` to download: its `urlopen` has no timeout.
 - **`planesign/emulated_matrix/`** — The `--web` emulator: an RGBMatrix-compatible PIL canvas plus the WebSocket and frame-capture server.
 - **`planesign/outside.py`, `outside_scene.py`, `outside_lab.py`** — Outside mode and its lab (`/outside/lab`); see `.github/instructions/outside.instructions.md`.
@@ -38,12 +38,11 @@ PlaneSign is a Raspberry Pi 4-powered RGB LED matrix display that shows real-tim
 - **`fonts/`** — BDF bitmap fonts: `4x6`, `5x7`, `6x13`, `9x18B`, `helvR12`.
 - **`sign.conf`** — Runtime config (key=value, `#` comments). Defaults are in `sign.conf.sample`.
 
-## Network And Offline Mode
-- Send every third-party request through `network.get(service, url, session=..., **kwargs)`, which applies a default `(5, 20)` timeout. For libraries that make their own connections (the Finnhub and Blitzortung WebSockets), call `network.require_online(service)` first. Save files with `network.download` (atomic replace), and fetch images with `utilities.download_image`.
-- `OFFLINE_MODE` is read live from `CONF`, so saving it applies without a restart. `OfflineModeError` subclasses `requests.ConnectionError`, so offline mode and a real outage take the same code path and look identical on the sign. The Flask API, frame server and local files keep working offline.
-- Retry policy stays with each service, because providers impose different limits. Use `retry_delay` for capped backoff, and `OfflineToggle().changed()` to retry immediately when the setting flips. `is_offline_error` treats DNS failures, refused connections and connect timeouts as offline; read timeouts and HTTP errors are not.
+## Network And Outages
+- Send third-party HTTP requests through `network.get(url, session=..., **kwargs)`, which applies a default `(5, 20)` timeout. Save files with `network.download` (atomic replace), and fetch images with `utilities.download_image`.
+- Retry policy stays with each service, because providers impose different limits. Use `retry_delay` for capped backoff. `is_offline_error` treats DNS failures, refused connections and connect timeouts as offline; read timeouts and HTTP errors are not.
 - Log failures with `log_unreachable`, which never logs the request URL; URLs can carry API keys.
-- On the sign, internet-dependent modes show `utilities.draw_offline` / `show_offline` (the mode title plus `OFFLINE`). The main clock stays plain with `--°F` and never shows a stale plane. Workers publish an `offline` status and wake when the setting changes. `sign_loop` catches connectivity errors that escape a handler, shows that mode's OFFLINE screen and retries; it does not fall back to PLANES_ALERT.
+- On the sign, internet-dependent modes show `utilities.draw_offline` / `show_offline` (the mode title plus `OFFLINE`). The main clock stays plain with `--°F` and never shows a stale plane. Workers publish an `offline` status. `sign_loop` catches connectivity errors that escape a handler, shows that mode's OFFLINE screen and retries; it does not fall back to PLANES_ALERT.
 
 ## Fonts (loaded in PlaneSign.__init__)
 | Attribute         | Font File | Char Width | Typical Use          |
@@ -84,7 +83,7 @@ PlaneSign is a Raspberry Pi 4-powered RGB LED matrix display that shows real-tim
 
 ## New Display Modes
 - Follow a neighboring mode's registration and lifecycle patterns. Append new `DisplayMode` members, so existing numeric IDs stay stable, and expose the mode in `web/index.html`.
-- Fetch remote data in a background worker, not in the frame loop. Use timeouts, caching and retry backoff, integrate with the existing shutdown handling, and guard every request as described in "Network And Offline Mode".
+- Fetch remote data in a background worker, not in the frame loop. Use timeouts, caching and retry backoff, integrate with the existing shutdown handling, and follow "Network And Outages".
 - Render explicit loading, unavailable and expired-data states. Mark cached data while it is still usable; never show missing data as zero or stale data as current.
 - The FR24 worker only polls while a mode in `planes.PLANE_DATA_MODES` is showing, and plane handlers call `planes.request_plane_data()` on entry to wake it. A new mode that reads the plane data needs both.
 - The OpenWeather worker defers a due poll until a mode in `weather.WEATHER_DATA_MODES` is showing, so the shared payload can be hours old. Read it through `utilities.fresh_weather()` (or check `weather_refresh_pending()`), never straight from `data_dict["weather"]`, and add any new mode that shows it to that set.

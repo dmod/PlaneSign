@@ -21,7 +21,7 @@ class FinnhubError(requests.RequestException):
 
 
 class FinnhubClient:
-    """The Finnhub REST calls the sign makes, sent through network.get for offline mode and timeouts."""
+    """The Finnhub REST calls the sign makes."""
 
     API_URL = "https://api.finnhub.io/api/v1"
 
@@ -31,7 +31,7 @@ class FinnhubClient:
         self.session.headers.update({"Accept": "application/json", "X-Finnhub-Token": api_key})
 
     def get(self, path, **params):
-        response = network.get("Finnhub", self.API_URL + path, session=self.session, params=params)
+        response = network.get(self.API_URL + path, session=self.session, params=params)
         if not response.ok:
             raise FinnhubError(f"{path} returned HTTP {response.status_code}: {response.text[:200]}")
         return response.json()
@@ -131,7 +131,6 @@ def finance(self):
 
 def show_finance(self):
     global finance_offline_at
-    network.require_online("Finnhub")
     self.canvas.Clear()
     # The sign loop's retry after an OFFLINE screen keeps the chosen ticker; a fresh visit starts without one.
     if finance_offline_at is None or time.monotonic() - finance_offline_at > FINANCE_RESUME_SECONDS:
@@ -224,7 +223,7 @@ def get_crypto(symbol):
     session = Session()
     session.headers.update(headers)
 
-    response = network.get("CoinMarketCap", url, session=session, params=parameters, timeout=10)
+    response = network.get(url, session=session, params=parameters, timeout=10)
 
     if response.status_code == requests.codes.ok:
         data = json.loads(response.text)
@@ -410,7 +409,6 @@ Open Price={self.open_price}"
     def connect(self):
 
         self.kill_ws()
-        network.require_online("Finnhub")
         self.closed = False
         self.offline = False
 
@@ -473,9 +471,6 @@ Open Price={self.open_price}"
             time.sleep(0.25)
         if self.closed or shared_config.shared_mode.value != DisplayMode.FINANCE.value:
             logging.debug("Finance mode no longer active, not reconnecting websocket.")
-            return
-        if network.offline_mode():
-            logging.debug("Offline mode is on, not reconnecting websocket.")
             return
         logging.debug("Attempting to reconnect to websocket.")
         self.connect()

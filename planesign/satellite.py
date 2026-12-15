@@ -245,7 +245,7 @@ def get_flag(selected, satellite_by_norad, satellite_by_cospar, flag_cache):
         # Still can't find country: go scrape country from website.
         if not code:
             try:
-                response = network.get("N2YO", f"https://www.n2yo.com/satellite/?s={selected['satid']}", timeout=2)
+                response = network.get(f"https://www.n2yo.com/satellite/?s={selected['satid']}", timeout=2)
             except Exception:
                 response = None
 
@@ -400,7 +400,7 @@ def satellites(sign):
     with requests.Session() as s:
         s.mount("https://", HTTPAdapter(max_retries=Retry(total=5, backoff_factor=0.5, respect_retry_after_header=False)))
         try:
-            response = network.get("Open-Elevation", f"https://api.open-elevation.com/api/v1/lookup?locations={shared_config.CONF['SENSOR_LAT']},{shared_config.CONF['SENSOR_LON']}", session=s, timeout=1)
+            response = network.get(f"https://api.open-elevation.com/api/v1/lookup?locations={shared_config.CONF['SENSOR_LAT']},{shared_config.CONF['SENSOR_LON']}", session=s, timeout=1)
 
             if response.status_code == requests.codes.ok:
                 data = response.json()
@@ -481,7 +481,7 @@ def satellites(sign):
                 with requests.Session() as s:
                     # Few connect retries, so an outage reaches the OFFLINE screen in seconds rather than minutes.
                     s.mount("https://", HTTPAdapter(max_retries=Retry(total=10, connect=2, status_forcelist=[408, 429, 500, 502, 503, 504, 520, 522, 524], backoff_factor=1.0, respect_retry_after_header=True)))
-                    response = network.get("N2YO", satsite + f"/above/{shared_config.CONF['SENSOR_LAT']}/{shared_config.CONF['SENSOR_LON']}/{elevation}/45/0/&apiKey={shared_config.CONF['N2YO_API_KEY']}", session=s, timeout=(10, 30))
+                    response = network.get(satsite + f"/above/{shared_config.CONF['SENSOR_LAT']}/{shared_config.CONF['SENSOR_LON']}/{elevation}/45/0/&apiKey={shared_config.CONF['N2YO_API_KEY']}", session=s, timeout=(10, 30))
 
                     if response.status_code == requests.codes.ok:
                         try:
@@ -663,7 +663,7 @@ def satellites(sign):
                 iss_pos = None
                 with requests.Session() as s:
                     s.mount("https://", HTTPAdapter(max_retries=Retry(total=5, connect=2, backoff_factor=0.5)))
-                    response = network.get("N2YO", satsite + f"/positions/25544/{shared_config.CONF['SENSOR_LAT']}/{shared_config.CONF['SENSOR_LON']}/{elevation}/300/&apiKey={shared_config.CONF['N2YO_API_KEY']}", session=s)
+                    response = network.get(satsite + f"/positions/25544/{shared_config.CONF['SENSOR_LAT']}/{shared_config.CONF['SENSOR_LON']}/{elevation}/300/&apiKey={shared_config.CONF['N2YO_API_KEY']}", session=s)
 
                     if response.status_code == requests.codes.ok:
                         try:
@@ -687,7 +687,7 @@ def satellites(sign):
                 iss_pass_error_flag = False
                 with requests.Session() as s:
                     s.mount("https://", HTTPAdapter(max_retries=Retry(total=5, connect=2, backoff_factor=1.0)))
-                    iss_response = network.get("N2YO", satsite + f"/visualpasses/25544/{shared_config.CONF['SENSOR_LAT']}/{shared_config.CONF['SENSOR_LON']}/{elevation}/10/180/&apiKey={shared_config.CONF['N2YO_API_KEY']}", session=s)
+                    iss_response = network.get(satsite + f"/visualpasses/25544/{shared_config.CONF['SENSOR_LAT']}/{shared_config.CONF['SENSOR_LON']}/{elevation}/10/180/&apiKey={shared_config.CONF['N2YO_API_KEY']}", session=s)
 
                     if iss_response.status_code == requests.codes.ok:
                         try:

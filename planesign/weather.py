@@ -117,7 +117,7 @@ def weather_data_wanted():
 def refresh_weather(data_dict):
     """Fetch the OpenWeather forecast once and return the seconds until the next attempt."""
     try:
-        weather_data = network.get("OpenWeather", f"https://api.openweathermap.org/data/3.0/onecall?lat={shared_config.CONF['SENSOR_LAT']}&lon={shared_config.CONF['SENSOR_LON']}&appid={shared_config.CONF['OPENWEATHER_API_KEY']}&units=imperial", timeout=20)
+        weather_data = network.get(f"https://api.openweathermap.org/data/3.0/onecall?lat={shared_config.CONF['SENSOR_LAT']}&lon={shared_config.CONF['SENSOR_LON']}&appid={shared_config.CONF['OPENWEATHER_API_KEY']}&units=imperial", timeout=20)
         weather_json = weather_data.json()
 
         current = weather_json.get("current")
@@ -148,14 +148,11 @@ def get_weather_data_worker(data_dict):
 
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
-    toggle = network.OfflineToggle()
     next_attempt = 0.0
     logged_missing_key = False
     deferred = False
 
     while not shared_config.shutdown_in_progress():
-        if toggle.changed():
-            next_attempt = 0.0
         # A due refresh waits for a mode that shows weather; until then consumers treat the payload as stale.
         if time.monotonic() >= next_attempt:
             if not weather_data_wanted():

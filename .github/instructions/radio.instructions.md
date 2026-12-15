@@ -10,7 +10,7 @@ applyTo: "planesign/radio.py, planesign/fm_demod.py, planesign/rtl_tcp.py, plane
 - rtl_tcp serves one client. A second client's connection succeeds (it waits in the listen backlog) but never receives the 12-byte header, so a header timeout means "SDR in use", not "unreachable".
 - The tuner AGC and the RTL2832's AGC let strong stations clip the 8-bit samples. Keep manual gain by index with the software AGC in `fm_demod.GainControl`.
 - The Docker image has no mDNS resolver (nss-mdns), so `getaddrinfo` cannot resolve `.local` names in the container. `rtl_tcp.resolve` falls back to its own mDNS query; keep that fallback.
-- The SDR is on the local network, not a third-party service, so `OFFLINE_MODE` does not apply. Retry with `network.retry_delay` like other workers.
+- Retry SDR connections with `network.retry_delay` like other workers.
 
 ## Band
 - The radio is North American only: channels on odd tenths from 87.9 to 107.9 MHz, 200 kHz apart, and 75 us de-emphasis. Every frequency that reaches the worker, including typed and resumed ones, is snapped to or checked against that grid (`radio.nearest_channel`, `radio.is_channel`).

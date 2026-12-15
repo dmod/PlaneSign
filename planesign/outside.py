@@ -341,7 +341,6 @@ def get_outside_data_worker(data_dict):
     retry_at = 0
     failures = 0
     sky = None
-    toggle = network.OfflineToggle()
     try:
         while not shared_config.shutdown_in_progress():
             shared_config.shared_outside_time_update.clear()
@@ -350,8 +349,6 @@ def get_outside_data_worker(data_dict):
                     clear_lab(data_dict, "the sign left Outside")
                 elif time.monotonic() - shared_config.shared_outside_lab_activity.value > LAB_IDLE_SECONDS:
                     clear_lab(data_dict, f"no lab activity for {LAB_IDLE_SECONDS // 60} minutes")
-            if toggle.changed():
-                retry_at = 0
             if time.monotonic() < retry_at:
                 shared_config.shared_shutdown_event.wait(1)
                 continue

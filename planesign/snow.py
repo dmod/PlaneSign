@@ -32,8 +32,7 @@ class SnowFeedError(ValueError):
 
 
 def _fetch_snow_feed(session, url, **kwargs):
-    service = "OpenWeather" if "openweathermap.org" in url else "OnTheSnow"
-    with network.get(service, url, session=session, timeout=(5, 10), stream=True, **kwargs) as response:
+    with network.get(url, session=session, timeout=(5, 10), stream=True, **kwargs) as response:
         response.raise_for_status()
         content = bytearray()
         deadline = time.monotonic() + 20
@@ -424,7 +423,7 @@ def populate_resort_lists():
     session.headers.update(headers)
 
     allresorts_url = "https://www.onthesnow.com/index/resorts-en-US.json"
-    allresorts_response = network.get("OnTheSnow", allresorts_url, session=session, timeout=10)
+    allresorts_response = network.get(allresorts_url, session=session, timeout=10)
     if allresorts_response.status_code == requests.codes.ok:
         resort_info["resorts"] = json.loads(allresorts_response.text)
     else:
@@ -432,7 +431,7 @@ def populate_resort_lists():
         logging.error(f"Error getting resort list from url: {allresorts_url}")
 
     altnames_url = "https://www.onthesnow.com/index/resorts-alt-en-US.json"
-    altnames_response = network.get("OnTheSnow", altnames_url, session=session, timeout=10)
+    altnames_response = network.get(altnames_url, session=session, timeout=10)
     if altnames_response.status_code == requests.codes.ok:
         resort_info["alt_names"] = json.loads(altnames_response.text)
     else:
@@ -440,7 +439,7 @@ def populate_resort_lists():
         logging.error(f"Error getting alternate names list from url: {altnames_url}")
 
     misspellings_url = "https://www.onthesnow.com/index/resorts-misspellings-en-US.json"
-    misspellings_response = network.get("OnTheSnow", misspellings_url, session=session, timeout=10)
+    misspellings_response = network.get(misspellings_url, session=session, timeout=10)
     if misspellings_response.status_code == requests.codes.ok:
         resort_info["misspellings"] = json.loads(misspellings_response.text)
     else:

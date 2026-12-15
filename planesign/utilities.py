@@ -39,7 +39,6 @@ CM_2_IN = 0.3937008
 
 region_polys = None
 geojsons_loaded = False
-logged_offline_mode = None
 geojsons_lock = threading.Lock()
 
 from modes import DisplayMode, planesign_mode_handler
@@ -76,15 +75,6 @@ def read_config():
 
     logging.info("Configuration loaded")
     logging.debug("Config values: %s", shared_config.config_for_logging(conf))
-
-    global logged_offline_mode
-    offline = network.offline_mode(conf)
-    if offline != logged_offline_mode:
-        if offline:
-            logging.warning("OFFLINE MODE ON: third-party services (FlightRadar24, OpenWeather, NOAA, ESPN, Blitzortung, N2YO, Finnhub, OnTheSnow, ephemeris downloads, ...) are disabled; the web API remains available")
-        elif logged_offline_mode is not None:
-            logging.warning("Offline mode off: third-party services are enabled again")
-        logged_offline_mode = offline
 
     local_tz = timezone_at(lat=float(shared_config.CONF["SENSOR_LAT"]), lng=float(shared_config.CONF["SENSOR_LON"]))
     if local_tz is None:
@@ -884,7 +874,7 @@ def download_image(service, url, **kwargs):
     Connection failures propagate, as they do from network.get.
     """
     kwargs.setdefault("timeout", 5)
-    response = network.get(service, url, **kwargs)
+    response = network.get(url, **kwargs)
     if response.status_code != requests.codes.ok:
         logging.debug(f"{service}: {url} returned status {response.status_code}")
         return None
@@ -911,7 +901,7 @@ def find_favicons(website, headers):
 
     Sizes come from a tag's sizes attribute (its largest entry) or a size in the file name, and are 0 when unknown.
     """
-    response = network.get("website favicons", website, headers=headers, timeout=10)
+    response = network.get(website, headers=headers, timeout=10)
     response.raise_for_status()
     # Not checked first: a missing one fails to download and the next icon is tried.
     icons = {Favicon(urljoin(response.url, "/favicon.ico"), 0, 0, "ico")}
@@ -936,8 +926,6 @@ def find_favicons(website, headers):
 
 
 def getFavicon(website, headers=None):
-    network.require_online("website favicons")
-
     if headers is None:
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0", "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/png,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.5", "Connection": "keep-alive"}
     else:
@@ -1547,7 +1535,7 @@ def show_status(sign, title, message, seconds, color=(230, 140, 30)):
 
 
 def draw_offline(sign, title):
-    """Draw the screen for a mode whose internet service is unreachable, either disabled by offline mode or down."""
+    """Draw the screen for a mode whose internet service is unreachable."""
     draw_status(sign, title, "OFFLINE")
 
 

@@ -47,7 +47,6 @@ def lightning(sign):
         breakout = False
         while failed_connections < 5:
             if LM.connected.value == 0:
-                network.require_online("Blitzortung")
                 LM.connect()
 
             if LM.connected.value == 1:
@@ -69,7 +68,6 @@ def lightning(sign):
                 sign.wait_loop(1.0 * failed_connections)
 
         if LM.unreachable:
-            # The sign loop shows OFFLINE and retries, the same as when offline mode is on.
             raise network.ServiceUnreachable("Blitzortung lightning feed is unreachable")
         # Only set mode to PLANES_ALERT if we exited due to connection failures, not if we're switching modes
         shared_config.shared_mode.value = DisplayMode.PLANES_ALERT.value
@@ -411,7 +409,7 @@ class LightningManager:
 
         # Fetch the JavaScript file from the URL
         url = "https://www.blitzortung.org/en/JS/live_lightning_maps.js"
-        response = network.get("Blitzortung", url)
+        response = network.get(url)
 
         heartbeatmode = None
         heartbeatkey = None

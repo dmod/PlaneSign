@@ -450,8 +450,6 @@ class MLBCache:
         self.next_attempt = 0
         self.failures = 0
         self.pooled = False
-        # Set when offline mode is toggled so the next active poll refetches (or reports offline) right away.
-        self.force = False
 
     def interval(self):
         games = (self.snapshot or {}).get("games") or []
@@ -466,13 +464,12 @@ class MLBCache:
             return None
         if now < self.next_attempt:
             return None
-        if self.snapshot and not self.force and now - self.snapshot["fetched_at"] < self.interval():
+        if self.snapshot and now - self.snapshot["fetched_at"] < self.interval():
             return None
-        self.force = False
         try:
             started = time.monotonic()
             self.pooled = True
-            response = network.get("ESPN", SCOREBOARD_URL, session=self.session, timeout=REQUEST_TIMEOUT)
+            response = network.get(SCOREBOARD_URL, session=self.session, timeout=REQUEST_TIMEOUT)
             if response.status_code != 200:
                 raise ValueError(f"ESPN HTTP {response.status_code}")
             games = parse_scoreboard(response.json())
@@ -499,11 +496,7 @@ def get_mlb_data_worker(data_dict):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     with requests.Session() as session:
         cache = MLBCache(session)
-        toggle = network.OfflineToggle()
         while not shared_config.shared_shutdown_event.is_set():
-            if toggle.changed():
-                cache.next_attempt = 0
-                cache.force = True
             payload = cache.poll(time.time(), active=shared_config.shared_mode.value == DisplayMode.MLB.value)
             if payload is not None:
                 data_dict["mlb"] = payload
