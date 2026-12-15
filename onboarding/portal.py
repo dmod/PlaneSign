@@ -28,7 +28,17 @@ def setup(path):
         state = request_setup("networks")
     except (OSError, ValueError):
         return render_template("setup.html", heading="Setup unavailable", message="Rejoin the PlaneSign setup network and try again.", back=True), 503
-    return render_template("setup.html", networks=state["networks"], retry=state["retry"], token=TOKEN)
+    networks = state["networks"]
+    if "network" not in request.args:
+        return render_template("setup.html", networks=networks, retry=state["retry"])
+    if request.args["network"] == "other":
+        return render_template("setup.html", ssid=None, token=TOKEN)
+
+    # The scan is fixed while the hotspot is running. Keep network names out of URLs.
+    index = request.args.get("network", type=int)
+    if index is None or not 0 <= index < len(networks):
+        return render_template("setup.html", heading="Network unavailable", message="Choose a network from the list and try again.", back=True), 400
+    return render_template("setup.html", ssid=networks[index][0], token=TOKEN)
 
 
 @app.post("/join")

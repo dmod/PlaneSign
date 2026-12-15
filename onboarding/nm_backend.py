@@ -348,16 +348,19 @@ class Backend:
     def _snapshot(self, nm, device):
         if nm.get(device, WIFI, "Mode") == 3:
             return
-        names = set()
+        strengths = {}
         for path in nm.get(device, WIFI, "AccessPoints"):
             with suppress(_Gone, UnicodeDecodeError):
-                raw = bytes(nm.get(path, NM + ".AccessPoint", "Ssid"))
+                ap = nm.props(path, NM + ".AccessPoint")
+                raw = bytes(ap["Ssid"])
                 if raw and b"\0" not in raw:
-                    names.add(raw.decode("utf-8"))
-        self._cached = tuple(sorted(names))
+                    ssid = raw.decode("utf-8")
+                    # Mesh nodes and multiple bands can advertise the same name.
+                    strengths[ssid] = max(strengths.get(ssid, 0), int(ap["Strength"]))
+        self._cached = tuple(sorted(strengths.items(), key=lambda item: (-item[1], item[0])))
 
     def networks(self):
-        """Read NM's last scan (no active scan); retain the last list in AP mode."""
+        """Return (SSID, signal percent) pairs, strongest first. Keep the last scan in AP mode."""
         with suppress(RuntimeError):
             nm = self._nm(time.monotonic() + 3)
             self._snapshot(nm, nm.wlan())
