@@ -406,13 +406,24 @@ def clear_free_sketch():
     return jsonify({"ok": True})
 
 
-@app.route("/free_sketch/save", methods=["POST"])
-def save_free_sketch():
-    os.makedirs(SKETCHES_DIR, exist_ok=True)
+def _free_sketch_image():
     pixel_buffer = shared_config.free_sketch_pixels.get_obj()
     with shared_config.free_sketch_pixels.get_lock():
         pixels = bytes(pixel_buffer)
-    img = Image.frombytes("RGB", (128, 32), pixels)
+    return Image.frombytes("RGB", (128, 32), pixels)
+
+
+@app.route("/free_sketch/current")
+def current_free_sketch():
+    image = io.BytesIO()
+    _free_sketch_image().save(image, format="PNG")
+    return image.getvalue(), 200, {"Content-Type": "image/png", "Cache-Control": "no-store"}
+
+
+@app.route("/free_sketch/save", methods=["POST"])
+def save_free_sketch():
+    os.makedirs(SKETCHES_DIR, exist_ok=True)
+    img = _free_sketch_image()
     stem = "sketch_" + datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = stem + ".png"
     # Camera snapshots can come several a second; never overwrite an earlier save.

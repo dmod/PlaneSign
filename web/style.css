@@ -1672,6 +1672,11 @@ input[type=number] {
   cursor: pointer;
 }
 
+/* Keep the editor out of reach until the sign's drawing is on the canvas. */
+#free_sketch_load_status:not([hidden]) ~ * {
+  display: none;
+}
+
 .free_sketch_canvas_wrap {
   position: relative;
   width: 100%;

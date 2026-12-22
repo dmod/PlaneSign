@@ -444,7 +444,7 @@
           </form>
           <p id="radio_error" class="radio_error" role="alert"></p>
         </div>
-        <button id="FREE_SKETCH" class="mode_button" onclick="set_mode(this.id); open_free_sketch_modal()">Free Sketch</button>
+        <button id="FREE_SKETCH" class="mode_button" onclick="set_mode(this.id)">Free Sketch</button>
         <button id="SANTA" class="mode_button" onclick="set_mode(this.id)">Christmas</button>
       </fieldset>
     </div>
@@ -527,6 +527,7 @@
           <button type="button" class="free_sketch_icon_button" onclick="close_free_sketch_modal()" aria-label="Close">&times;</button>
         </div>
       </div>
+      <p id="free_sketch_load_status" role="status" hidden></p>
       <div class="free_sketch_canvas_wrap">
         <canvas id="free_sketch_canvas" width="128" height="32"></canvas>
         <canvas id="free_sketch_hover_canvas" width="128" height="32" aria-hidden="true"></canvas>

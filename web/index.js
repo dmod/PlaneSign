@@ -47,6 +47,7 @@ var free_sketch_brush_shape = "square"; // square, plus, x, circle
 var free_sketch_hover_position = null;
 var free_sketch_brush_sizes = [1, 2, 3, 4, 5];
 var free_sketch_undo_stack = [];
+var free_sketch_snapshot = null;
 var free_sketch_max_undo = 20;
 var free_sketch_recent_colors = [];
 var free_sketch_max_recent_colors = 6;
@@ -1983,14 +1984,48 @@ function sync_flagquiz_drawing() {
 
 function open_free_sketch_modal() {
     var modal = document.getElementById("free_sketch_modal");
-    if (!modal) {
+    if (!modal || !modal.hidden) {
         return;
     }
     modal.hidden = false;
     modal.setAttribute("aria-hidden", "false");
     update_free_sketch_fullscreen_ui(is_free_sketch_in_browser_fullscreen() || free_sketch_is_fullscreen);
     prepare_camera_controls();
+    load_current_free_sketch();
     load_free_sketch_gallery();
+}
+
+function load_current_free_sketch() {
+    var status = document.getElementById("free_sketch_load_status");
+    status.textContent = "Loading current sketch...";
+    status.hidden = false;
+    var img = new Image();
+    free_sketch_snapshot = img;
+    img.onload = function () {
+        if (free_sketch_snapshot !== img) {
+            return;
+        }
+        var canvas = document.getElementById("free_sketch_canvas");
+        var ctx = canvas.getContext("2d");
+        var previous = free_sketch_undo_stack.length && ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        ctx.drawImage(img, 0, 0);
+        // Keep Undo on a simple reopen, but never restore pixels from a different drawing.
+        if (previous) {
+            var current = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+            if (previous.some(function (value, i) { return value !== current[i]; })) {
+                free_sketch_undo_stack = [];
+                update_undo_button_state();
+            }
+        }
+        status.hidden = true;
+    };
+    img.onerror = function () {
+        if (free_sketch_snapshot === img) {
+            status.textContent = "Could not load the current sketch. Close and reopen Free Sketch to retry.";
+        }
+    };
+    // A quick reopen must not reuse a request still in flight from the last open.
+    img.src = "api/free_sketch/current?t=" + Date.now();
 }
 
 function close_free_sketch_modal() {
@@ -1998,6 +2033,7 @@ function close_free_sketch_modal() {
     if (!modal) {
         return;
     }
+    free_sketch_snapshot = null;
     if (camera_feed.wanted) {
         stop_camera("");
     }
