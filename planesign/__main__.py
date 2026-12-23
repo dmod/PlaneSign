@@ -121,6 +121,7 @@ import track_a_flight
 import utilities
 import weather
 import welcome
+import yule_log
 from modes import DisplayMode, defined_mode_handlers, startup_mode_names
 
 import planesign
